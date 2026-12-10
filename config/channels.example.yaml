@@ -4,3 +4,5 @@ channels:
   - {ref: lvngrm, topic: без метки}
   - {ref: arenda_piter_spb1, topic: без метки}
   - {ref: rentinspb, topic: без метки}
+  - {ref: ugnest_spb, topic: аренда и поиск соседей}
+  - {ref: keystospb, topic: аренда жилья}

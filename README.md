@@ -21,7 +21,7 @@ Telegram-бот для поиска долгосрочной аренды ква
 
 4. Откройте личный чат со своим ботом и отправьте `/start`. Укажите бюджет и комнаты, затем нажмите **Готово → Искать**.
 
-Для текущего веб-сбора достаточно токена бота. Поля `API_ID`, `API_HASH` и `READER_PHONE` можно оставить пустыми. По умолчанию в шаблоне указаны @bestflats, @lvngrm, @arenda_piter_spb1 и @rentinspb. Измените список в `config/channels.yaml` и перезапустите оба сервиса командой `docker compose restart bot collector`.
+Для текущего веб-сбора достаточно токена бота. Поля `API_ID`, `API_HASH` и `READER_PHONE` можно оставить пустыми. По умолчанию в шаблоне указаны @bestflats, @lvngrm, @arenda_piter_spb1, @rentinspb, @ugnest_spb и @keystospb. Измените список в `config/channels.yaml` и перезапустите оба сервиса командой `docker compose restart bot collector`.
 
 ## Команды бота
 
