@@ -1,0 +1,17 @@
+version: 1
+user_id: null
+city: null
+districts: []
+metro: []
+budget_total: null
+formats: []
+max_walk_minutes: null
+floor: null
+commission: null
+deposit: null
+pets: null
+children: null
+term: null
+move_in: null
+hosting: null
+additional_users: null

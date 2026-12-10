@@ -1,0 +1,11 @@
+.env
+.git
+data
+config/channels.yaml
+*.session*
+**/*.session*
+**/*.sqlite*
+**/*.jsonl
+**/__pycache__
+**/*.egg-info
+.venv

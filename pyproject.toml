@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apartment-radar"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "aiogram[proxy]>=3.20,<4",
+  "Telethon>=1.43,<2", "SQLAlchemy>=2.0,<2.1", "alembic>=1.13,<2",
+  "pydantic>=2.8,<3", "pydantic-settings>=2.4,<3", "structlog>=24,<27", "PyYAML>=6,<7",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "ruff>=0.9,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]

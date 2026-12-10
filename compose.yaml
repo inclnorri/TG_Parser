@@ -1,0 +1,24 @@
+services:
+  bot:
+    build: .
+    init: true
+    restart: unless-stopped
+    command: ["bot"]
+    volumes:
+      - ./config:/app/config:ro
+      - radar-data:/app/data
+      - ./.env:/app/.env:ro
+  collector:
+    environment:
+      SESSION_DIR: /app/reader
+    build: .
+    init: true
+    restart: unless-stopped
+    volumes:
+      - radar-data:/app/data
+      - ./.env:/app/.env:ro
+      - ./config:/app/config:ro
+      - reader-session:/app/reader
+volumes:
+  reader-session:
+  radar-data:
