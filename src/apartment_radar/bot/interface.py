@@ -23,6 +23,7 @@ from .criteria import STEPS
 
 COMMANDS = {
     "start": "Настроить поиск",
+    "status": "Мой поиск и уведомления",
     "search": "Найти квартиры",
     "settings": "Изменить один параметр",
     "pause": "Приостановить уведомления",
@@ -81,19 +82,26 @@ class Interface:
         elif cmd == "/start":
             await message.answer(HELP)
             await self.begin(message, state, uid)
+        elif cmd == "/status":
+            data = await state.get_data()
+            if data.get("scene") in {"ask", "settings", "confirm"}:
+                await message.answer(
+                    self.profile_text(*self.repo.profile(uid))
+                    + "\n\nВы редактируете критерии. Изменения вступят в силу после подтверждения."
+                )
+            else:
+                await self.status(message, state, uid)
         elif cmd == "/pause":
             self.repo.pause(uid)
             await state.clear()
-            await message.answer(
-                "Рассылка приостановлена. Критерии сохранены. Возобновить — /resume."
-            )
+            await self.status(message, state, uid)
         elif cmd == "/resume":
             saved = self.repo.criteria(uid)
             if saved is None:
                 await self.begin(message, state, uid)
             else:
                 self.repo.resume(uid)
-                await message.answer("Уведомления о новых совпадениях включены.")
+                await self.status(message, state, uid)
         elif cmd == "/reset":
             self.repo.save(uid, None)
             await state.clear()
@@ -122,6 +130,33 @@ class Interface:
     async def begin(self, message, state, uid):
         await state.set_data({"draft": dict(self.repo.criteria(uid) or {}), "single": False})
         await self.ask(message, state, 0)
+
+    def profile_text(self, saved, enabled):
+        lines = ["<b>Мой поиск</b>"]
+        if saved is None:
+            lines.append("Сначала выберите цену и комнаты. Уведомления выключены.")
+        else:
+            lines.append("Квартира целиком на длительный срок")
+            for step in self.steps:
+                value = saved.get(step.name)
+                label = "Цена в месяц без КУ" if step.name == "max_price" else step.label
+                lines.append(
+                    escape(label)
+                    + " — "
+                    + (escape(step.describe(value)) if value is not None else "не важно")
+                )
+            lines.append("🔔 Уведомления включены" if enabled else "🔕 Уведомления на паузе")
+        return "\n".join(lines)
+
+    async def status(self, message, state, uid):
+        data = await screen(state, "status")
+        saved, enabled = self.repo.profile(uid)
+        if saved is None:
+            rows = [[("Настроить поиск", 12, 0)]]
+        else:
+            toggle = ("Поставить на паузу", 10, 0) if enabled else ("Включить уведомления", 11, 0)
+            rows = [[("Найти квартиры", 6, 0), ("Изменить критерии", 4, 0)], [toggle]]
+        await message.answer(self.profile_text(saved, enabled), reply_markup=keyboard(data, rows))
 
     async def ask(self, message, state, index):
         step = self.steps[index]
@@ -206,13 +241,23 @@ class Interface:
                 await self.page(message, state, uid)
             elif action == 4:
                 await self.settings(message, state)
-        elif scene == "page":
-            if action == 4:
+        elif scene in {"page", "status"}:
+            if action == 9:
+                await self.status(message, state, uid)
+            elif scene == "status" and action == 12:
+                await self.begin(message, state, uid)
+            elif scene == "status" and action in {10, 11}:
+                if action == 10:
+                    self.repo.pause(uid)
+                elif self.repo.criteria(uid) is not None:
+                    self.repo.resume(uid)
+                await self.status(message, state, uid)
+            elif action == 4:
                 await state.update_data(draft=dict(self.repo.criteria(uid) or {}))
                 await self.settings(message, state)
             elif action in (6, 7):
                 mode = "unknown" if action == 7 else "matches"
-                cursor = data["cursor"] if mode == data["mode"] else None
+                cursor = data["cursor"] if scene == "page" and mode == data["mode"] else None
                 await self.page(message, state, uid, mode, cursor)
 
     async def choice(self, message, state, data, action, index):
@@ -274,9 +319,17 @@ class Interface:
         if mode == "matches" and unknown:
             rows.append([(f"Без параметров ({unknown})", 7, 0)])
         rows.append([("Изменить критерии", 4, 0)])
+        rows.append([("Мой поиск", 9, 0)])
         if sent:
             footer = "Ручная проверка" if mode == "unknown" else "Подходящие квартиры"
             footer += f" · показано {sent}"
         else:
-            footer = "Ничего не найдено. Попробуйте увеличить цену или выбрать другие комнаты."
-        await message.answer(footer, reply_markup=keyboard(data, rows))
+            footer = (
+                "Новых карточек для ручной проверки нет."
+                if mode == "unknown"
+                else "Новых подходящих квартир пока нет."
+            )
+        await message.answer(
+            self.profile_text(*self.repo.profile(uid)) + "\n\n" + footer,
+            reply_markup=keyboard(data, rows),
+        )

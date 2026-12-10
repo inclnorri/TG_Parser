@@ -222,6 +222,38 @@ def test_dispatcher_flow_and_pagination(store):
     asyncio.run(exercise())
 
 
+def test_search_status_and_pause_buttons(store):
+    repo = Repository(store.engine)
+
+    async def exercise():
+        chat = Conversation(repo)
+        await chat.update(text="/status")
+        assert "Уведомления выключены" in chat.texts()[-1]
+        await chat.click("Настроить поиск")
+        await chat.update(text="45к")
+        await chat.click("Студия")
+        await chat.update(text="/status")
+        assert "после подтверждения" in chat.texts()[-1]
+        await chat.click("Готово")
+        await chat.click("Искать")
+        result = chat.texts()[-1]
+        assert "45 000" in result and "студия" in result and "Уведомления включены" in result
+        assert "Новых подходящих квартир пока нет" in result
+        await chat.click("Мой поиск")
+        await chat.click("Поставить на паузу")
+        assert "Уведомления на паузе" in chat.texts()[-1]
+        await chat.click("Найти квартиры")
+        assert "Уведомления на паузе" in chat.texts()[-1]
+        await chat.update(text="/status")
+        await chat.click("Включить уведомления")
+        assert repo.profile(100) == ({"max_price": 45000, "rooms": ["студия"]}, True)
+        await chat.update(uid=101, text="/status")
+        assert "45 000" not in chat.texts()[-1]
+        assert "Уведомления выключены" in chat.texts()[-1]
+
+    asyncio.run(exercise())
+
+
 def test_adding_metro_only_via_registry(store):
     repo = Repository(store.engine)
     insert(store, 1)

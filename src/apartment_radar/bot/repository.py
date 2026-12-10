@@ -154,6 +154,15 @@ class Repository:
                 sa.select(user_criteria.c.criteria_json).where(user_criteria.c.user_id == uid)
             )
 
+    def profile(self, uid):
+        with self.engine.connect() as conn:
+            return conn.execute(
+                sa.select(
+                    user_criteria.c.criteria_json,
+                    user_criteria.c.is_active & user_criteria.c.notify_since.is_not(None),
+                ).where(user_criteria.c.user_id == uid)
+            ).tuples().one_or_none() or (None, False)
+
     def save(self, uid, criteria):
         with self.engine.begin() as conn:
             conn.execute(
