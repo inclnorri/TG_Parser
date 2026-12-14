@@ -18,7 +18,6 @@ from apartment_radar.bot.criteria import (
     FEE,
     FLOOR,
     SORTS,
-    dates,
     evaluate,
     registry,
 )
@@ -30,7 +29,16 @@ from apartment_radar.photos import directory, key_for, put
 from apartment_radar.settings import BotSettings
 from apartment_radar.sources.base import Feed, Post
 from apartment_radar.storage.catalog import enabled_specs, observe, set_feed
-from apartment_radar.storage.models import pushes, reasons
+from apartment_radar.storage.models import (
+    daily,
+    listing_events,
+    listings,
+    personal,
+    pushes,
+    raw,
+    reasons,
+    user_criteria,
+)
 from apartment_radar.storage.repository import Store, database_url
 
 FEED = Feed(-1000000000123, "testflats", "тест")
@@ -76,15 +84,16 @@ def test_preserve_legacy(tmp_path):
     command.upgrade(cfg, "head")
     repo = Repository(engine)
     assert repo.profile(1) == ({"rooms": ["1"]}, True)
-    repo.switch(1, "daily")
-    repo.save(1, {"guests": 4})
+    with engine.begin() as conn:
+        conn.execute(user_criteria.update().values(mode="daily"))
+    assert repo.profile(1) == ({"rooms": ["1"]}, True)
     command.downgrade(cfg, "0004")
     with engine.connect() as conn:
         assert conn.exec_driver_sql("select * from user_criteria").all() == before
     engine.dispose()
 
 
-def test_feeds_and_dates(env):
+def test_only_long_and_unspecified(env):
     store, r = env
     for i, t in enumerate(
         [LONG, DAY + SPAN, DAY, "Сдам студию. Цена 35к", LONG + " 3000 ₽ за ночь"], 1
@@ -93,40 +102,31 @@ def test_feeds_and_dates(env):
     r.save(100, {"max_price": 50000})
 
     def ids(group="matches"):
-        return [c.id for c in r.search(100, r.criteria(100), registry(r.mode(100)), group)[0]]
+        return [c.id for c in r.search(100, r.criteria(100), registry(), group)[0]]
 
     assert ids() == [1]
-    assert set(ids("unclassified")) == {4, 5}
-    r.switch(100, "daily")
-    criteria = {
-        "max_daily": 4000,
-        "guests": 3,
-        "dates": dates("16.12.2027 18.12.2027"),
-        "nights": 2,
-    }
-    r.save(100, criteria, False)
-    assert ids() == [2] and ids("unknown") == [3]
-    card = r.search(100, criteria, registry("daily"))[0][0]
-    assert card.values["daily_price"] == 3500 and card.values["deposit"] == 5000
-    assert card.values["beds"] == 3 and card.values["weekend"] == "20%"
-    assert "₽/сутки" in render(card)
-    for edit in [
-        {"guests": 5},
-        {"max_daily": 3499},
-        {"nights": 1},
-        {"dates": ["2027-12-16", "2027-12-17"]},
-        {"dates": ["2027-12-12", "2027-12-18"]},
-    ]:
-        assert evaluate(card.values, {**criteria, **edit}, registry("daily"))[0]
-    r.switch(100, "long")
-    assert r.profile(100) == ({"max_price": 50000}, True)
-    assert r.profile(100, "daily") == (criteria, False)
-    assert r.mode(101) == "long"
+    assert ids("unclassified") == [4]
+    assert not ids("unknown")
+    with store.engine.connect() as conn:
+        assert conn.scalar(sa.select(sa.func.count()).select_from(raw)) == 5
+        assert conn.scalar(sa.select(sa.func.count()).select_from(listings)) == 2
+        assert conn.scalar(sa.select(sa.func.count()).select_from(listing_events)) == 2
     assert normalize(DAY).base_price.value is None
 
 
 @pytest.mark.parametrize(
-    "marker", ["посуточно", "сутки", "за ночь", "от 3 суток", "3000 ₽/сутки", "2500 в день"]
+    "marker",
+    [
+        "посуточно",
+        "сутки",
+        "за ночь",
+        "от 3 суток",
+        "3000 ₽/сутки",
+        "2500 в день",
+        "на 3 ночи",
+        "суточная аренда",
+        "3000 ₽/д",
+    ],
 )
 def test_daily(marker):
     assert normalize(f"Сдам квартиру {marker}").segment.value == "daily"
@@ -147,18 +147,11 @@ def test_daily(marker):
         ("family", [FAMILY[0]], {"pets": False}),
         ("family", [FAMILY[1]], {"children": False}),
         *[("equipment", [k], {v: False}) for k, v in EQUIPMENT.items()],
-        ("guests", 3, {"guests": 2}),
-        ("nights", 2, {"nights": 3}),
-        ("dates", ["2027-01-05", "2027-01-07"], {"nights": 3}),
-        ("max_daily", 5000, {"base_price": 5001}),
     ],
 )
 def test_gaps(key, choice, violation):
-    mode = "daily" if key in {"guests", "nights", "dates", "max_daily"} else "long"
-    steps = registry(mode)
-    v = {"segment": mode, "rooms": 1, "base_price": 4000}
-    if key == "max_daily":
-        v.pop("base_price")
+    steps = registry()
+    v = {"segment": "long", "rooms": 1, "base_price": 4000}
     reason, gaps = evaluate(v, {key: choice}, steps)
     assert not reason and gaps
     assert evaluate({**v, **violation}, {key: choice}, steps)[0]
@@ -179,8 +172,8 @@ def test_budget_and_metadata():
         True,
     )
     c = {"max_price": 46000, "budget": "Всё включено"}
-    assert evaluate(v, c, registry("long"))[0]
-    assert evaluate({**v, "utilities_cost": None}, c, registry("long")) == (
+    assert evaluate(v, c, registry())[0]
+    assert evaluate({**v, "utilities_cost": None}, c, registry()) == (
         None,
         ["+КУ неизвестно"],
     )
@@ -195,15 +188,15 @@ def test_price_warning_stopwords_pagination(env):
     add(store, 7, LONG.replace("45000", "20000"))
     add(store, 8, LONG + " Доля")
     criteria = {"sort": SORTS[1], "fee": [FEE[0]]}
-    rows, more, counts, cursor = r.search(100, criteria, registry("long"), "unknown")
+    rows, more, counts, cursor = r.search(100, criteria, registry(), "unknown")
     assert rows[0].cheap and counts["unknown"] == 7 and more
-    assert len(r.search(100, criteria, registry("long"), "unknown", cursor)[0]) == 2
+    assert len(r.search(100, criteria, registry(), "unknown", cursor)[0]) == 2
     with store.engine.connect() as conn:
         assert conn.scalar(sa.select(reasons.c.reason).filter_by(listing_id=8)) == "Стоп-слово"
     criteria = {"sort": SORTS[2]}
-    rows, _, _, cursor = r.search(100, criteria, registry("long"))
+    rows, _, _, cursor = r.search(100, criteria, registry())
     assert [c.id for c in rows] == [6, 5, 4, 3, 2]
-    assert [c.id for c in r.search(100, criteria, registry("long"), cursor=cursor)[0]] == [1, 7]
+    assert [c.id for c in r.search(100, criteria, registry(), cursor=cursor)[0]] == [1, 7]
 
 
 def test_favorites_hide_and_removal(env):
@@ -231,8 +224,15 @@ def test_push_modes_rate_restart(env, monkeypatch):
     store, r = env
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     r.save(100, {"rooms": ["1"]})
-    r.switch(100, "daily")
-    r.save(100, {"guests": 3})
+    with store.engine.begin() as conn:
+        conn.execute(
+            daily.insert().values(
+                user_id=101,
+                updated_at=datetime.now(UTC),
+                notify_since=datetime.now(UTC),
+                criteria_json={"guests": 3},
+            )
+        )
     bot = Mock(send_message=AsyncMock())
     add(store, 1, LONG + " @hidden_contact")
     r.hide(100, next(r.cards(100)), "contact")
@@ -256,7 +256,8 @@ def test_push_modes_rate_restart(env, monkeypatch):
     asyncio.run(drain())
     asyncio.run(drain())
     assert bot.send_message.await_count == 2
-    assert "Ещё 2" in bot.send_message.await_args.args[1]
+    assert "₽/мес" in bot.send_message.await_args_list[0].args[1]
+    assert "Ещё 1" in bot.send_message.await_args.args[1]
 
 
 def test_actual_dispatcher(env):
@@ -266,14 +267,10 @@ def test_actual_dispatcher(env):
     async def flow():
         chat = Conversation(r)
         await chat.update(text="/start")
-        await chat.click("Посуточно")
-        for t in ("3500", "2", "12.05.2027 14.05.2027", "2"):
-            await chat.update(text=t)
-        await chat.click("Искать")
-        assert r.criteria(100)["max_daily"] == 3500
-        await chat.click("Нет, без уведомлений")
-        await chat.update(text="/mode")
-        await chat.click("Длительно")
+        assert all(
+            "Посуточно" not in b.text for row in chat.api.markup.inline_keyboard for b in row
+        )
+        assert not any("/mode" in t for t in chat.texts())
         await chat.update(text="50к")
         await chat.click("1")
         await chat.click("Готово")
@@ -309,9 +306,12 @@ def test_actual_dispatcher(env):
         assert "только администратору" in chat.texts()[-1]
         await chat.update(text="/channels")
         await chat.click("Добавить канал")
-        await chat.update(text="https://t.me/daily_test")
-        await chat.click("Посуточно")
-        assert r.catalog()["daily_test"][0].segment == "daily"
+        await chat.update(text="https://t.me/long_test")
+        assert all(
+            "Посуточно" not in b.text for row in chat.api.markup.inline_keyboard for b in row
+        )
+        await chat.click("Длительно")
+        assert r.catalog()["long_test"][0].segment == "long"
         await chat.click("Стоп-слова")
         await chat.update(text="офис, склад")
         assert r.words() == ["офис", "склад"]
@@ -398,13 +398,67 @@ def test_contact_map_limits_and_duplicate_click(env):
 
 
 def test_ambiguous_prices_and_minimum():
-    assert normalize("Сдам 1к посуточно").daily_price.value is None
+    assert normalize("Сдам 1к посуточно").base_price.value is None
     assert (
         normalize("Сдам квартиру на год или посуточно, 55000 в месяц, 3000 за ночь").segment.value
-        == "unknown"
+        == "daily"
     )
     assert normalize("Сдам квартиру на год, без детей и животных").pets.value is False
     assert normalize("Сдам квартиру на год, можно с детьми и животными").children.value is True
     assert normalize("Сдам квартиру на год, метро Лесная, 5/9").last_floor.value is False
-    with pytest.raises(ValueError):
-        dates("31.02.2027 01.03.2027")
+
+
+def test_inactive_daily_profile_and_buttons(env):
+    store, r = env
+    key = add(store, 1, LONG)
+    r.save(100, {"max_price": 47000}, False)
+    r.reserve(100, key)
+    r.delivery(100, key, "sent")
+    with store.engine.begin() as conn:
+        conn.execute(user_criteria.update().filter_by(user_id=100).values(mode="daily"))
+        conn.execute(
+            daily.insert().values(
+                user_id=100,
+                updated_at=datetime.now(UTC),
+                notify_since=datetime.now(UTC),
+                criteria_json={"max_daily": 3500},
+            )
+        )
+    add(store, 2, LONG)
+    assert r.profile(100) == ({"max_price": 47000}, False)
+    assert not r.subscribers()
+    chat = Conversation(r)
+    asyncio.run(chat.update(callback=f"c:1:{key}:fav:1"))
+    with store.engine.connect() as conn:
+        assert not conn.scalar(sa.select(sa.func.count()).select_from(personal))
+        assert conn.scalar(sa.select(daily.c.criteria_json)) == {"max_daily": 3500}
+
+
+def test_legacy_daily_posts_ignored(env):
+    store, r = env
+    for i, segment in enumerate(["daily", "unknown"], 1):
+        key = store.append(FEED, Post(FEED.id, i, "post", datetime.now(UTC), text=DAY))
+        store.project(
+            key, "rules-4", {"segment": {"value": segment}, "daily_price": {"value": 3500}}
+        )
+    assert not list(r.cards(100))
+    set_feed(store.engine, "oldtest", "daily", True)
+    assert "oldtest" not in r.catalog()
+    assert [s.ref for s in enabled_specs(store.engine, r.sources)] == ["testflats"]
+
+
+def test_legacy_overflow_ignored(env):
+    store, r = env
+    r.save(100, {"max_price": 50000})
+    key = add(store, 1, LONG)
+    with store.engine.begin() as conn:
+        conn.execute(
+            pushes.insert().values(
+                user_id=100,
+                listing_id=key,
+                mode="daily",
+                window=datetime.now(UTC) - timedelta(days=1),
+                state="extra",
+            )
+        )
+    assert not list(r.summaries())

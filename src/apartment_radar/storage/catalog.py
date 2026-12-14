@@ -27,7 +27,7 @@ def catalog(engine, specs):
                 ChannelSpec(ref=name, segment=segment, topic=old[0].topic if old else "аренда"),
                 enabled,
             )
-    return entries
+    return {name: entry for name, entry in entries.items() if entry[0].segment != "daily"}
 
 
 def enabled_specs(engine, specs):

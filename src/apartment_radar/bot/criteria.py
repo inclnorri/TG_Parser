@@ -1,10 +1,9 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
 from typing import Literal
 
-from ..normalization.details import DISTRICTS, parse_day
+from ..normalization.details import DISTRICTS
 from ..normalization.rental import stations
 
 
@@ -95,7 +94,6 @@ STEPS = (
 )
 
 
-MODES = {"long": "Длительно", "daily": "Посуточно"}
 SORTS = ("Сначала новые", "Сначала дешёвые", "По площади")
 EQUIPMENT = {
     "Мебель": "furnished",
@@ -111,45 +109,10 @@ FAMILY = ("С животными", "С детьми")
 STOP_WORDS = ["койко-место", "подселение", "доля", "общежитие", "апартаменты"]
 
 
-def count(text):
-    if re.fullmatch(r"[1-9]\d{0,2}", text):
-        return int(text)
-    raise ValueError("Введите целое число от 1 до 999.")
-
-
 def money(text):
     if re.fullmatch(r"\d{1,3}", text) and int(text) > 0:
         return int(text)
     return parse_price(text)
-
-
-def dates(text):
-    tokens = re.findall(r"\b\d{1,2}[./]\d{1,2}[./](?:20)?\d\d\b", text)
-    if len(tokens) == 2:
-        try:
-            a, b = map(parse_day, tokens)
-            if a < b:
-                return [a.isoformat(), b.isoformat()]
-        except ValueError:
-            pass
-    raise ValueError(
-        "Введите две даты с годом. Например, 12.05.2027 — 16.05.2027. Выезд позже заезда."
-    )
-
-
-def within(values, span):
-    start, end = map(date.fromisoformat, span)
-    duration = (end - start).days
-    minimum = values.get("nights")
-    if minimum and duration < minimum:
-        return False
-    if not values.get("dates"):
-        return None
-    for pair in values["dates"].split(", "):
-        a, b = map(date.fromisoformat, pair.split("/"))
-        if a <= start and end <= b:
-            return True if minimum is not None else None
-    return False
 
 
 def locations(v, chosen):
@@ -210,53 +173,15 @@ def select(name, label, options):
     return Step(name, label, label, "list", str, lambda v, c: True, str, lambda r: options)
 
 
-def limit(key, minimum=False):
+def limit(key):
     def accept(v, n):
         if v.get(key) is None:
             return None
-        return v[key] >= n if minimum else v[key] <= n
+        return v[key] <= n
 
     return accept
 
 
-DAILY = (
-    Step(
-        "max_daily",
-        "Цена за сутки",
-        "Максимальная цена за сутки в рублях?",
-        "number",
-        money,
-        price_filter,
-        lambda n: f"до {n:,} ₽/сутки".replace(",", " "),
-    ),
-    Step(
-        "guests",
-        "Гости",
-        "Сколько будет гостей?",
-        "number",
-        count,
-        limit("guests", True),
-        lambda n: f"гостей — {n}",
-    ),
-    Step(
-        "dates",
-        "Даты",
-        "Заезд и выезд с годом, например 12.05.2027 — 16.05.2027",
-        "number",
-        dates,
-        within,
-        lambda d: " — ".join(date.fromisoformat(x).strftime("%d.%m.%Y") for x in d),
-    ),
-    Step(
-        "nights",
-        "Минимальный срок",
-        "Какой минимальный срок у хозяина допустим? Укажите максимум в ночах.",
-        "number",
-        count,
-        limit("nights"),
-        lambda n: f"минимум хозяина до {n} ноч.",
-    ),
-)
 COMMON = (
     Step(
         "location",
@@ -288,8 +213,8 @@ COMMON = (
 BUDGET = select("budget", "Что считать бюджетом", ("Только база", "Всё включено"))
 
 
-def registry(mode, steps=STEPS):
-    return (*DAILY, *COMMON) if mode == "daily" else (*steps, BUDGET, *COMMON)
+def registry(steps=STEPS):
+    return (*steps, BUDGET, *COMMON)
 
 
 def blocked(text, words):
@@ -308,10 +233,8 @@ def evaluate(values, criteria, steps):
         gaps.append("цена")
     if v.get("price_from"):
         gaps.append("точная цена")
-    if v.get("segment") != "daily" and room_group(v) is None:
+    if room_group(v) is None:
         gaps.append("комнаты")
-    if v.get("segment") == "daily" and not v.get("dates"):
-        gaps.append("даты уточнить")
     if v.get("budget") == "Всё включено" and v.get("utilities_cost") is None:
         gaps.append("+КУ неизвестно")
     for step in steps:
@@ -326,10 +249,7 @@ def evaluate(values, criteria, steps):
         if result is None:
             if step.matches is flags:
                 gaps.extend(x for x in chosen if checks(v).get(x) is None)
-            elif step.name == "dates":
-                if not v.get("nights"):
-                    gaps.append("минимальный срок")
-            elif step.name not in ("max_price", "max_daily", "rooms"):
+            elif step.name not in ("max_price", "rooms"):
                 gaps.append(step.label)
     return None, list(dict.fromkeys(gaps))
 

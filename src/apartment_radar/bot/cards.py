@@ -34,13 +34,12 @@ def render(card):
         return short(value, limit) if value is not None else "не указано"
 
     price = values.get("base_price")
-    daily = values.get("segment") == "daily"
     unknown = values.get("segment") == "unknown"
-    unit = "₽/сутки" if daily else "₽/мес"
+    unit = "₽/мес"
     rent = (
         (f"{price:,}".replace(",", " ") + " " + unit)
         if isinstance(price, (int, float))
-        else ("срок не указан · ₽/мес или ₽/сутки" if unknown else f"цена не указана · {unit}")
+        else ("срок не указан" if unknown else f"цена не указана · {unit}")
     )
     if values.get("price_from") and price is not None:
         rent = "от " + rent
@@ -68,14 +67,6 @@ def render(card):
         lines.append("Район " + label("district"))
     if not values.get("metro") and not values.get("district"):
         lines.append("Метро / район — не указано")
-    if daily:
-        lines.extend(
-            [
-                f"Гостей {label('guests')} · мест {label('beds')} · минимум ночей {label('nights')}",
-                f"Выходные · доплата {label('weekend')}",
-                "Свободно · " + label("dates", 120) if values.get("dates") else "Даты уточнить",
-            ]
-        )
     if values.get("address_raw") or values.get("complex"):
         lines.append(short(values.get("address_raw") or values["complex"], 100))
     lines += [
@@ -97,12 +88,11 @@ def render(card):
     if (values.get("floor") or 0) >= 5 and values.get("lift") is None:
         lines.append("Лифт — не указано")
     if "+КУ неизвестно" in card.gaps or (
-        not daily
-        and values.get("utilities_cost") is None
+        values.get("utilities_cost") is None
         and values.get("utilities") in ("КУ отдельно", "счётчики отдельно")
     ):
         lines.append("+КУ неизвестно")
-    gaps = [x for x in card.gaps if x not in ("+КУ неизвестно", "даты уточнить")]
+    gaps = [x for x in card.gaps if x != "+КУ неизвестно"]
     if gaps:
         lines.append("Не указано · " + short(", ".join(gaps), 240))
     if card.cheap:
@@ -132,9 +122,7 @@ def render(card):
 
 
 def action(card, text, command, index=0):
-    return InlineKeyboardButton(
-        text=text, callback_data=f"c:{int(card.mode == 'daily')}:{card.id}:{command}:{index}"
-    )
+    return InlineKeyboardButton(text=text, callback_data=f"c:0:{card.id}:{command}:{index}")
 
 
 def controls(card):

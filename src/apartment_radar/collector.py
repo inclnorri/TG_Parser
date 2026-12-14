@@ -10,8 +10,8 @@ log = structlog.get_logger()
 
 
 def project(store, raw_id, text):
-    fields = normalize(text, store.posted_day(raw_id))
-    if not fields.segment.value or fields.removed.value:
+    fields = normalize(text)
+    if fields.segment.value not in ("long", "unknown") or fields.removed.value:
         store.project(raw_id, VERSION, None)
         return
     store.project(raw_id, VERSION, fields.model_dump(mode="json"))

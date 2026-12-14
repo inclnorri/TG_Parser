@@ -1,9 +1,8 @@
 """Дополнительные признаки. Отсутствие маркера не означает запрет."""
 
 import re
-from datetime import date
 
-from .rental import LONG, fact
+from .rental import fact
 
 DISTRICTS = tuple(
     x + " район"
@@ -36,33 +35,14 @@ RANGE = rf"(?:с\s+)?{DATE}\s*(?:по|до|[-–—])\s*{DATE}"
 REMOVED = r"\b(?:уже\s+сдан[ао]?|снято\s+с\s+(?:аренды|публикации)|квартира\s+сдана|неактуально|объявление\s+закрыто)\b|(?:^|\n)\W*(?:сдан[ао]?|снято)(?:\W|$)"
 
 
-def parse_day(raw, year=None):
-    numbers = list(map(int, re.split(r"[./]", raw)))
-    if len(numbers) == 2 and not year:
-        raise ValueError
-    y = numbers[2] if len(numbers) > 2 else year
-    return date(y if y >= 100 else 2000 + y, numbers[1], numbers[0])
-
-
-def windows(text, posted):
-    result = []
-    for part in re.split(r"[\n;]", text):
-        free = re.search(r"(?:свободн\w*|доступн\w*|окно|сдается|даты)\s*[:—-]?", part)
-        if not free or re.search(r"занят|забронир|нет свободн|не свободн", part):
-            continue
-        for match in re.finditer(RANGE, part[free.end() :]):
-            try:
-                begin = parse_day(match[1], posted.year if posted else None)
-                if posted and len(re.split(r"[./]", match[1])) == 2 and (posted - begin).days > 180:
-                    begin = begin.replace(year=begin.year + 1)
-                end = parse_day(match[2], begin.year)
-                if end < begin and len(re.split(r"[./]", match[2])) == 2:
-                    end = end.replace(year=begin.year + 1)
-                if end > begin:
-                    result.append(begin.isoformat() + "/" + end.isoformat())
-            except ValueError:
-                continue
-    return ", ".join(result) or None
+def daily_offer(text):
+    clean = re.sub(r"\bне\s+(?:сдается\s+)?посуточно\b", "", text.casefold().replace("ё", "е"))
+    return bool(
+        re.search(
+            rf"посуточ\w*|\bсутки\b|\bсуточн\w+\s+(?:аренд|тариф)|₽\s*/\s*д\b|{RATE}|\b(?:от|на|минимум)\s+\d+\s*{DAY}",
+            clean,
+        )
+    )
 
 
 def cash(match):
@@ -75,7 +55,7 @@ def cash(match):
     return None
 
 
-def extract(original, text, f, eligible, posted):
+def extract(original, text, f, eligible):
     def set_value(key, value):
         if value is not None:
             setattr(f, key, fact(value, key))
@@ -94,74 +74,22 @@ def extract(original, text, f, eligible, posted):
     if not eligible:
         return
     clean = re.sub(r"\bне\s+(?:сдается\s+)?посуточно\b", "", text)
-    daily = bool(
-        re.search(rf"посуточ\w*|\bсутки\b|\bза ночь\b|{RATE}|\b(?:от|минимум)\s+\d+\s*{DAY}", clean)
-    )
+    if daily_offer(text):
+        set_value("segment", "daily")
+        return
     monthly = bool(
         f.rental_term.value
         or re.search(r"(?:/\s*|в\s+|за\s+)мес(?:яц)?\b|помесячно|\bмесяц\s*[:—-]\s*\d", clean)
     )
-    if daily and re.search(LONG, re.sub(r"\bне\s+(?:на\s+)?" + LONG, "", clean)):
-        monthly = True
     if (
         re.search(r"\b(?:на|от)\s+[1-5]\s*мес|\bне\s+(?:на\s+)?долг", clean)
         and not f.rental_term.value
     ):
         monthly = False
-    mode = "unknown" if daily == monthly else ("daily" if daily else "long")
+    mode = "long" if monthly else "unknown"
     set_value("segment", mode)
     if re.search(REMOVED, text):
         set_value("removed", True)
-    if daily:
-        # Изолируем цену за сутки от залога, комиссии и доплаты в выходные.
-        explicit = set()
-        amounts = set()
-        for m in re.finditer(
-            r"(?<![\d./])" + CASH,
-            re.sub(
-                r"(?<!\d)(?:\+?7|8)[ ()-]*\d{3}[ ()-]*\d{3}[ -]*\d{2}[ -]*\d{2}(?!\d)",
-                lambda m: " " * len(m[0]),
-                text,
-            ),
-        ):
-            amount = cash(m)
-            prefix = text[max(0, m.start() - 35) : m.start()]
-            suffix = text[m.end() : m.end() + 30].strip()
-            if (
-                not amount
-                or amount < 100
-                or re.search(
-                    r"(?:депозит|залог|комиссия|выходн\w*|доплат\w*|сбор|уборк\w*)[\s:—+\-]*$",
-                    prefix,
-                )
-            ):
-                continue
-            if re.match(RATE, suffix) or re.search(
-                r"(?:сутки|ночь|цена|стоимость)\s*[:—-]?\s*(?:от\s*)?$", prefix
-            ):
-                explicit.add((amount, bool(re.search(r"\bот\s*$", prefix))))
-            elif (
-                m[3]
-                and not (m[3] in ("к", "k") and int(m[1].replace(" ", "")) < 10)
-                and not re.match(r"(?:залог|депозит|комисси)", suffix)
-            ):
-                amounts.add((amount, bool(re.search(r"\bот\s*$", prefix))))
-        prices = explicit or amounts
-        if len(prices) == 1:
-            amount, lower = prices.pop()
-            set_value("daily_price", amount)
-            set_value("daily_from", lower)
-        number(
-            "nights",
-            rf"(?:от|мин(?:имум|имально)?\.?|не менее|минимальный срок)\s*[:—-]?\s*(\d{{1,3}})\s*{DAY}",
-        )
-        number("guests", r"(?:до\s+|на\s+)?(\d{1,2})\s*(?:гост(?:ей|я|ь)|чел(?:овек)?\b|персон)")
-        number("beds", r"(\d{1,2})\s*спальн\w*\s+мест")
-        if m := re.search(
-            r"выходн\w*[\s:—-]*(?:доплата\s*)?\+\s*(\d[\d ]{0,6})\s*(%|₽|руб\w*)", text
-        ):
-            set_value("weekend", m[1].strip() + m[2])
-        set_value("dates", windows(text, posted))
     if not f.floor.value:
         number("floor", r"(?:\b(\d{1,2})(?:-?(?:й|м|ом))?\s*этаж\b)")
         if not f.floor.value:

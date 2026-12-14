@@ -7,11 +7,11 @@ from statistics import median
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert
 
+from ..normalization.details import daily_offer
 from ..settings import BotSettings, ChannelSpec
 from ..storage.catalog import catalog, setting, upsert
 from ..storage.models import (
     channels,
-    daily,
     edits,
     excluded,
     hidden,
@@ -194,46 +194,19 @@ class Repository:
                 )
             )
 
-            if not value:
-                conn.execute(daily.update().where(daily.c.user_id == uid).values(notify_since=None))
+    def criteria(self, uid):
+        return self.profile(uid)[0]
 
-    def mode(self, uid):
-        with self.engine.connect() as conn:
-            return (
-                conn.scalar(sa.select(user_criteria.c.mode).where(user_criteria.c.user_id == uid))
-                or "long"
-            )
-
-    def switch(self, uid, mode):
-        if mode not in ("long", "daily"):
-            raise ValueError
-        with self.engine.begin() as conn:
-            conn.execute(
-                user_criteria.update().where(user_criteria.c.user_id == uid).values(mode=mode)
-            )
-            if mode == "daily":
-                conn.execute(
-                    insert(daily).values(user_id=uid, updated_at=now()).on_conflict_do_nothing()
-                )
-
-    def table(self, uid, mode=None):
-        return daily if (mode or self.mode(uid)) == "daily" else user_criteria
-
-    def criteria(self, uid, mode=None):
-        return self.profile(uid, mode)[0]
-
-    def profile(self, uid, mode=None):
-        table = self.table(uid, mode)
+    def profile(self, uid):
+        table = user_criteria
         query = sa.select(
             table.c.criteria_json, user_criteria.c.is_active & table.c.notify_since.is_not(None)
         ).where(table.c.user_id == uid)
-        if table is daily:
-            query = query.select_from(daily.join(user_criteria))
         with self.engine.connect() as conn:
             return conn.execute(query).tuples().one_or_none() or (None, False)
 
     def save(self, uid, criteria, enabled=True):
-        table = self.table(uid)
+        table = user_criteria
         with self.engine.begin() as conn:
             conn.execute(
                 table.update()
@@ -254,35 +227,30 @@ class Repository:
             self.save(uid, criteria, True)
 
     def pause(self, uid):
-        table = self.table(uid)
+        table = user_criteria
         with self.engine.begin() as conn:
             conn.execute(table.update().where(table.c.user_id == uid).values(notify_since=None))
 
     def subscribers(self):
-        rows = []
+        t = user_criteria
         with self.engine.connect() as conn:
-            for mode, t in (("long", user_criteria), ("daily", daily)):
-                query = (
-                    sa.select(
-                        t.c.user_id,
-                        user_criteria.c.chat_id,
-                        t.c.notify_cursor,
-                        t.c.notify_since,
-                        t.c.criteria_json,
-                        sa.literal(mode).label("mode"),
-                    )
-                    .where(
-                        user_criteria.c.is_active.is_(True),
-                        t.c.notify_since.is_not(None),
-                        t.c.notify_cursor
-                        < sa.select(sa.func.max(listing_events.c.id)).scalar_subquery(),
-                    )
-                    .order_by(t.c.user_id)
+            return conn.execute(
+                sa.select(
+                    t.c.user_id,
+                    t.c.chat_id,
+                    t.c.notify_cursor,
+                    t.c.notify_since,
+                    t.c.criteria_json,
+                    sa.literal("long").label("mode"),
                 )
-                if t is daily:
-                    query = query.select_from(daily.join(user_criteria))
-                rows.extend(conn.execute(query).all())
-        return rows
+                .where(
+                    t.c.is_active.is_(True),
+                    t.c.notify_since.is_not(None),
+                    t.c.notify_cursor
+                    < sa.select(sa.func.max(listing_events.c.id)).scalar_subquery(),
+                )
+                .order_by(t.c.user_id)
+            ).all()
 
     def events(self, cursor):
         with self.engine.connect() as conn:
@@ -295,7 +263,7 @@ class Repository:
             ).all()
 
     def advance(self, sub, event_id):
-        t = self.table(sub.user_id, sub.mode)
+        t = user_criteria
         with self.engine.begin() as conn:
             conn.execute(
                 t.update()
@@ -308,7 +276,7 @@ class Repository:
             )
 
     def subscribed(self, sub):
-        t = self.table(sub.user_id, sub.mode)
+        t = user_criteria
         with self.engine.connect() as conn:
             return (
                 conn.scalar(
@@ -344,7 +312,9 @@ class Repository:
         return setting(self.engine, "stop_words", STOP_WORDS)
 
     def cards(self, uid, target=None, mode=None, archive=False, include_shown=False):
-        mode = mode or self.mode(uid)
+        if mode not in (None, "long"):
+            return
+        mode = "long"
         entries = self.catalog()
         with self.engine.connect() as conn:
             overrides = dict(conn.execute(sa.select(edits.c.key, edits.c.value)).tuples().all())
@@ -400,7 +370,8 @@ class Repository:
                     fields = latest.fields
                 values = {k: v.get("value") for k, v in fields.items() if isinstance(v, dict)}
                 segment = values.get("segment") or ("long" if values.get("rental_term") else None)
-                if not segment:
+                # Проверяем также архивные объявления, разобранные прежними правилами.
+                if segment not in ("long", "unknown") or daily_offer(latest.text):
                     continue
                 if (
                     not archive
@@ -420,9 +391,6 @@ class Repository:
                     if "base_price" in changes:
                         values["price_from"] = False
                 values["segment"] = segment
-                if segment == "daily":
-                    values["base_price"] = values.get("daily_price")
-                    values["price_from"] = values.get("daily_from")
                 if segment == "unknown":
                     values["base_price"] = None
                 if values.get("handle") == row.username.lower():
@@ -490,7 +458,7 @@ class Repository:
                 )
 
     def search(self, uid, criteria, steps, group="matches", cursor=None):
-        mode = self.mode(uid)
+        mode = "long"
         words = self.words()
         rows = []
         decisions = {}
@@ -570,7 +538,7 @@ class Repository:
                     break
 
     def personal_card(self, uid, key, mode):
-        if mode not in ("long", "daily"):
+        if mode != "long":
             return None
         with self.engine.connect() as conn:
             target = conn.execute(
@@ -612,7 +580,7 @@ class Repository:
         words = self.words()
         criteria = self.criteria(uid) or {}
         for c in rows:
-            self.decide(uid, c, criteria, registry(c.mode), words)
+            self.decide(uid, c, criteria, registry(), words)
         return rows
 
     def allow_export(self, uid):
@@ -649,7 +617,7 @@ class Repository:
                 )
             }
         entries = self.catalog()
-        criteria = {m: self.criteria(uid, m) or {} for m in ("long", "daily")}
+        criteria = self.criteria(uid) or {}
         words = self.words()
         for card in self.cards(None, archive=True):
             if card.removed:
@@ -657,15 +625,12 @@ class Repository:
             m = card.values["segment"]
             if m == "unknown":
                 continue
-            card.mode = m
-            result = self.decide(uid, card, criteria[m], registry(m), words)
+            result = self.decide(uid, card, criteria, registry(), words)
             stat = stats[card.channel.lower()]
             info = entries.get(card.channel.lower())
             if result in ("matches", "unknown") and (not info or info[0].segment in ("mixed", m)):
                 stat[1] += 1
-            if card.values.get("base_price") is not None and (
-                room_group(card.values) if m == "long" else card.values.get("guests")
-            ):
+            if card.values.get("base_price") is not None and room_group(card.values):
                 stat[2] -= 1
         return stats
 
@@ -676,14 +641,21 @@ class Repository:
             ):
                 return "skip"
             start = conn.scalar(
-                sa.select(sa.func.max(pushes.c.window)).where(pushes.c.user_id == uid)
+                sa.select(sa.func.max(pushes.c.window)).where(
+                    pushes.c.user_id == uid, pushes.c.mode == "long"
+                )
             )
             if not start or start <= now() - timedelta(seconds=self.settings.push_window):
                 start = now()
             sent = conn.scalar(
                 sa.select(sa.func.count())
                 .select_from(pushes)
-                .where(pushes.c.user_id == uid, pushes.c.window == start, pushes.c.state == "card")
+                .where(
+                    pushes.c.user_id == uid,
+                    pushes.c.window == start,
+                    pushes.c.state == "card",
+                    pushes.c.mode == "long",
+                )
             )
             state = "card" if sent < self.settings.push_limit else "extra"
             conn.execute(
@@ -703,29 +675,28 @@ class Repository:
             due = conn.execute(
                 sa.select(pushes).where(
                     pushes.c.state == "extra",
+                    pushes.c.mode == "long",
                     pushes.c.window <= now() - timedelta(seconds=self.settings.push_window),
                 )
             ).all()
         for uid, start in sorted({(x.user_id, x.window) for x in due}):
             batch = [x for x in due if (x.user_id, x.window) == (uid, start)]
             total = 0
-            for mode in {x.mode for x in batch}:
-                criteria, enabled = self.profile(uid, mode)
-                if not enabled:
-                    continue
-                ids = {x.listing_id for x in batch if x.mode == mode}
+            criteria, enabled = self.profile(uid)
+            if enabled:
+                ids = {x.listing_id for x in batch}
                 words = self.words()
-                total += sum(
+                total = sum(
                     1
-                    for c in self.cards(uid, mode=mode)
+                    for c in self.cards(uid)
                     if c.id in ids
                     and not c.stale
-                    and self.decide(uid, c, criteria, registry(mode), words) == "matches"
+                    and self.decide(uid, c, criteria, registry(), words) == "matches"
                 )
             with self.engine.begin() as conn:
                 changed = conn.execute(
                     pushes.update()
-                    .filter_by(user_id=uid, window=start, state="extra")
+                    .filter_by(user_id=uid, window=start, state="extra", mode="long")
                     .values(state="reported")
                 ).rowcount
             if total and changed:

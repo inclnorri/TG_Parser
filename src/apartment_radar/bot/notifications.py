@@ -20,9 +20,7 @@ async def distribute(bot, repo):
     progress = False
     for uid, total in repo.summaries():
         try:
-            await bot.send_message(
-                uid, f"Ещё {total} новых, смотри поиск /search. Проверьте нужный режим через /mode."
-            )
+            await bot.send_message(uid, f"Ещё {total} новых, смотри поиск /search.")
         except TelegramForbiddenError:
             repo.active(uid, False)
         except (TelegramBadRequest, TelegramNetworkError, TelegramServerError, TelegramRetryAfter):
@@ -38,9 +36,7 @@ async def distribute(bot, repo):
                     repo.cards(sub.user_id, (event.channel_id, event.msg_id), sub.mode), None
                 )
             if card:
-                result = repo.decide(
-                    sub.user_id, card, sub.criteria_json, registry(sub.mode), words
-                )
+                result = repo.decide(sub.user_id, card, sub.criteria_json, registry(), words)
                 repo.record(sub.user_id, sub.mode, {card.id: result})
                 if result != "matches" or card.stale or repo.quota(sub.user_id, card) != "card":
                     card = None
@@ -67,7 +63,7 @@ async def distribute(bot, repo):
                         latest
                         and latest.text == card.text
                         and repo.decide(
-                            sub.user_id, latest, sub.criteria_json, registry(sub.mode), repo.words()
+                            sub.user_id, latest, sub.criteria_json, registry(), repo.words()
                         )
                         == "matches"
                     )

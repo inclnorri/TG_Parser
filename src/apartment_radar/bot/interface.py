@@ -20,11 +20,10 @@ from aiogram.types import (
 
 from . import actions
 from .cards import send_card
-from .criteria import DAILY, MODES, STEPS, registry
+from .criteria import STEPS, registry
 
 COMMANDS = {
     "start": "Настроить поиск",
-    "mode": "Режим аренды",
     "favorites": "Избранное",
     "export": "Выгрузить избранное",
     "status": "Мой поиск и уведомления",
@@ -36,7 +35,7 @@ COMMANDS = {
     "help": "Список команд",
 }
 ADMIN_COMMANDS = {"channels": "Каналы и стоп-слова"}
-HELP = "Ищу квартиры для длительной и посуточной аренды.\n\n" + "\n".join(
+HELP = "Ищу квартиры для длительной аренды.\n\n" + "\n".join(
     f"/{name} — {label}" for name, label in COMMANDS.items()
 )
 
@@ -63,8 +62,8 @@ class Interface:
         self.repo = repo
         self.steps = steps
 
-    def steps_for(self, data):
-        return registry(data.get("segment", "long"), self.steps)
+    def steps_for(self):
+        return registry(self.steps)
 
     def router(self):
         router = Router()
@@ -94,12 +93,6 @@ class Interface:
                 await actions.channels_menu(self.repo, message, uid, state, screen, keyboard)
             else:
                 await message.answer("Команда доступна только администратору.")
-        elif cmd == "/mode":
-            data = await screen(state, "mode")
-            await message.answer(
-                "Выберите режим. У каждого свои настройки и уведомления.",
-                reply_markup=keyboard(data, [[("Длительно", 13, 0), ("Посуточно", 13, 1)]]),
-            )
         elif cmd == "/favorites":
             await actions.favorites(self.repo, message, uid, state, screen, keyboard)
         elif cmd == "/export":
@@ -111,7 +104,7 @@ class Interface:
             data = await state.get_data()
             if data.get("scene") in {"ask", "settings", "confirm"}:
                 await message.answer(
-                    self.profile_text(*self.repo.profile(uid), self.repo.mode(uid))
+                    self.profile_text(*self.repo.profile(uid))
                     + "\n\nВы редактируете критерии. Изменения вступят в силу после подтверждения."
                 )
             else:
@@ -130,9 +123,7 @@ class Interface:
         elif cmd == "/reset":
             self.repo.save(uid, None)
             await state.clear()
-            await message.answer(
-                MODES[self.repo.mode(uid)] + " · Критерии сброшены. Начать заново — /start."
-            )
+            await message.answer("Критерии сброшены. Начать заново — /start.")
         elif cmd in {"/search", "/settings"}:
             saved = self.repo.criteria(uid)
             if saved is None:
@@ -140,7 +131,7 @@ class Interface:
             elif cmd == "/search":
                 await self.page(message, state, uid)
             else:
-                await state.set_data({"draft": dict(saved), "segment": self.repo.mode(uid)})
+                await state.set_data({"draft": dict(saved)})
                 await self.settings(message, state)
         else:
             data = await state.get_data()
@@ -150,11 +141,11 @@ class Interface:
                 return await actions.admin_text(
                     self.repo, message, uid, state, screen, keyboard, data, text
                 )
-            if data.get("scene") == "ask" and self.steps_for(data)[data["index"]].searchable:
+            if data.get("scene") == "ask" and self.steps_for()[data["index"]].searchable:
                 return await self.ask(message, state, data["index"], text)
-            if data.get("scene") == "ask" and self.steps_for(data)[data["index"]].kind == "number":
+            if data.get("scene") == "ask" and self.steps_for()[data["index"]].kind == "number":
                 try:
-                    value = self.steps_for(data)[data["index"]].parse(text)
+                    value = self.steps_for()[data["index"]].parse(text)
                 except ValueError as exc:
                     await message.answer(escape(str(exc)))
                     return
@@ -167,22 +158,19 @@ class Interface:
             {
                 "draft": dict(self.repo.criteria(uid) or {}),
                 "single": False,
-                "segment": self.repo.mode(uid),
             }
         )
         await self.ask(message, state, 0)
 
-    def profile_text(self, saved, enabled, mode="long"):
-        lines = ["<b>Мой поиск</b> · " + MODES[mode]]
+    def profile_text(self, saved, enabled):
+        lines = ["<b>Мой поиск</b> · Длительная аренда"]
         if saved is None:
             lines.append("Сначала выберите критерии. Уведомления выключены.")
         else:
-            for step in registry(mode, self.steps):
+            for step in registry(self.steps):
                 if saved.get(step.name) is None and step.name not in (
                     "max_price",
                     "rooms",
-                    "max_daily",
-                    "guests",
                 ):
                     continue
                 value = saved.get(step.name)
@@ -196,7 +184,7 @@ class Interface:
                     + " — "
                     + (escape(step.describe(value)[:420]) if value is not None else "не важно")
                 )
-            if mode == "long" and not saved.get("budget"):
+            if not saved.get("budget"):
                 lines.append("Бюджет · только база")
             if not saved.get("sort"):
                 lines.append("Сортировка · сначала новые")
@@ -204,28 +192,21 @@ class Interface:
         return "\n".join(lines)
 
     async def status(self, message, state, uid):
-        data = await screen(state, "status", segment=self.repo.mode(uid))
+        data = await screen(state, "status")
         saved, enabled = self.repo.profile(uid)
         if saved is None:
             rows = [[("Настроить поиск", 12, 0)]]
         else:
             toggle = ("Поставить на паузу", 10, 0) if enabled else ("Включить уведомления", 11, 0)
             rows = [[("Найти квартиры", 6, 0), ("Изменить критерии", 4, 0)], [toggle]]
-        other = "daily" if self.repo.mode(uid) == "long" else "long"
-        other_info = (
-            "\n" + MODES[other] + " · уведомления тоже включены"
-            if self.repo.profile(uid, other)[1]
-            else ""
-        )
         await message.answer(
-            self.profile_text(saved, enabled, self.repo.mode(uid))
-            + other_info.replace("тоже ", "" if not enabled else "тоже "),
+            self.profile_text(saved, enabled),
             reply_markup=keyboard(data, rows),
         )
 
     async def ask(self, message, state, index, search=""):
         data = await state.get_data()
-        step = self.steps_for(data)[index]
+        step = self.steps_for()[index]
         options = list(step.choices(self.repo))
         if search and search != "*":
             options = [
@@ -240,16 +221,9 @@ class Interface:
         )
 
     def answers(self, data):
-        step = self.steps_for(data)[data["index"]]
+        step = self.steps_for()[data["index"]]
         selected = data["draft"].get(step.name)
         rows = []
-        if data["index"] == 0 and not data.get("single"):
-            rows.append(
-                [
-                    (("✅ " if data.get("segment") == key else "") + title, 13, i)
-                    for i, (key, title) in enumerate(MODES.items())
-                ]
-            )
         start, options = data["offset"], data["options"]
         if step.kind != "number":
             for index in range(start, min(start + 8, len(options))):
@@ -271,22 +245,14 @@ class Interface:
 
     async def advance(self, message, state, data, value):
         draft = dict(data["draft"])
-        draft[self.steps_for(data)[data["index"]].name] = value
+        draft[self.steps_for()[data["index"]].name] = value
         await state.update_data(draft=draft)
-        if data.get("single") or data["index"] + 1 == len(
-            DAILY if data["segment"] == "daily" else self.steps
-        ):
+        if data.get("single") or data["index"] + 1 == len(self.steps):
             data = await screen(state, "confirm")
             parts = [
-                s.describe(draft[s.name])
-                for s in self.steps_for(data)
-                if draft.get(s.name) is not None
+                s.describe(draft[s.name]) for s in self.steps_for() if draft.get(s.name) is not None
             ]
-            summary = (
-                MODES[data["segment"]]
-                + " · Ищу "
-                + escape((", ".join(parts) or "любая цена и формат")[:900])
-            )
+            summary = "Ищу " + escape((", ".join(parts) or "любая цена и формат")[:900])
             await message.answer(
                 summary
                 + "\n«Искать» сохранит параметры. Дополнительные фильтры доступны через «Изменить».",
@@ -297,7 +263,7 @@ class Interface:
 
     async def settings(self, message, state):
         data = await screen(state, "settings", single=True)
-        rows = [[(s.label, 5, i)] for i, s in enumerate(self.steps_for(data))]
+        rows = [[(s.label, 5, i)] for i, s in enumerate(self.steps_for())]
         await message.answer("Какой параметр изменить?", reply_markup=keyboard(data, rows))
 
     async def callback(self, query: CallbackQuery, state: FSMContext):
@@ -339,20 +305,9 @@ class Interface:
                     self.repo, message, uid, state, screen, keyboard, data["status"], index
                 )
             return
-        if (
-            action == 13
-            and index in (0, 1)
-            and (scene == "mode" or (scene == "ask" and data["index"] == 0))
-        ):
-            self.repo.switch(uid, list(MODES)[index])
-            if scene == "mode" and self.repo.criteria(uid) is not None:
-                await self.status(message, state, uid)
-            else:
-                await self.begin(message, state, uid)
-            return
         if scene == "ask":
             await self.choice(message, state, data, action, index)
-        elif scene == "settings" and action == 5 and 0 <= index < len(self.steps_for(data)):
+        elif scene == "settings" and action == 5 and 0 <= index < len(self.steps_for()):
             await self.ask(message, state, index)
         elif scene == "confirm":
             if action == 3:
@@ -380,7 +335,7 @@ class Interface:
                 await self.page(message, state, uid, mode, cursor)
 
     async def choice(self, message, state, data, action, index):
-        step = self.steps_for(data)[data["index"]]
+        step = self.steps_for()[data["index"]]
         options = data["options"]
         if action == 8 and 0 <= index < len(options):
             data["offset"] = index
@@ -415,8 +370,7 @@ class Interface:
         if criteria is None:
             await self.begin(message, state, uid)
             return
-        segment = self.repo.mode(uid)
-        steps = registry(segment, self.steps)
+        steps = self.steps_for()
         cards, more, counts, next_cursor = self.repo.search(uid, criteria, steps, mode, cursor)
         if mode == "matches" and not cards and counts["unknown"]:
             mode = "unknown"
@@ -435,7 +389,7 @@ class Interface:
                 raise
             self.repo.delivery(uid, card.id, "sent")
             sent += 1
-        data = await screen(state, "page", mode=mode, segment=segment, cursor=next_cursor)
+        data = await screen(state, "page", mode=mode, cursor=next_cursor)
         rows = []
         if more:
             rows.append(
@@ -460,9 +414,9 @@ class Interface:
         )
         saved, enabled = self.repo.profile(uid)
         if ask_push:
-            footer += "\nПолучать новые совпадения в этом режиме?"
+            footer += "\nПолучать новые совпадения?"
             rows.insert(0, [("Да, уведомлять", 11, 0), ("Нет, без уведомлений", 10, 0)])
         await message.answer(
-            self.profile_text(saved, enabled, segment) + "\n\n" + footer,
+            self.profile_text(saved, enabled) + "\n\n" + footer,
             reply_markup=keyboard(data, rows),
         )

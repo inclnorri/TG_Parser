@@ -4,7 +4,7 @@ from .details import RANGE, extract
 from .models import Listing
 from .rental import address, classify, eligible, fact, transport
 
-VERSION = "rules-4"
+VERSION = "rules-5"
 NUMBER = r"(?:\d{1,3}(?:[ ]\d{3})+|\d{1,7})(?:[,.]\d{1,2})?"
 UNIT = r"(?:тыс(?:яч[аи]?)?\.?|т\.?\s*р\.?|[кk](?![а-яa-z])|руб(?:лей|ля)?\.?|р\.(?!\w)|₽)"
 MONEY = re.compile(rf"(?<![\w/+.-])(?P<amount>{NUMBER})\s*(?P<unit>{UNIT})?(?!\w|/(?!мес))")
@@ -72,7 +72,7 @@ def prices(text, result):
             result.price_from = fact(True, "lower_bound")
 
 
-def normalize(original: str, posted=None) -> Listing:
+def normalize(original: str) -> Listing:
     result = Listing()
     text = original.lower().replace("ё", "е").replace("\u00a0", " ").replace("\u202f", " ")
     rent_text = re.sub(r"\bне\s+(?:сдается\s+)?посуточно\b", "", text)
@@ -123,7 +123,7 @@ def normalize(original: str, posted=None) -> Listing:
         allowed = re.search(rf"(можно|нельзя)\s+с\s+{noun}\b", text)
         if allowed:
             setattr(result, name, fact(allowed[1] == "можно", name))
-    extract(original, text, result, eligible(text), posted)
+    extract(original, text, result, eligible(text))
     if result.segment.value != "long" and result.segment.value:
         result.rental_term = type(result.rental_term)()
     if result.segment.value == "daily":

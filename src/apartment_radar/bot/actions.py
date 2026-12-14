@@ -11,9 +11,9 @@ from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from ..storage.catalog import configure, set_feed
 from .cards import STATUSES, action, controls, render, send_card
-from .criteria import MODES, STOP_WORDS, registry
+from .criteria import STOP_WORDS, registry
 
-SEGMENTS = {**MODES, "mixed": "Смешанный"}
+SEGMENTS = {"long": "Длительно", "mixed": "Смешанный"}
 
 
 def csv_file(rows):
@@ -36,7 +36,7 @@ def csv_file(rows):
             [
                 card.url,
                 (card.posted + timedelta(hours=3)).strftime("%d.%m.%Y %H:%M"),
-                MODES.get(card.values.get("segment"), "Неопознанное"),
+                SEGMENTS.get(card.values.get("segment"), "Неопознанное"),
                 card.values.get("base_price"),
                 safe(card.values.get("format")),
                 STATUSES[card.personal["status"]],
@@ -59,7 +59,7 @@ async def export(repo, message, uid):
 
 
 async def redraw(repo, message, uid, card, message_id):
-    repo.decide(uid, card, repo.criteria(uid, card.mode) or {}, registry(card.mode), repo.words())
+    repo.decide(uid, card, repo.criteria(uid) or {}, registry(), repo.words())
     repo.mark_prices([card])
     try:
         await message.bot.edit_message_text(
@@ -71,14 +71,14 @@ async def redraw(repo, message, uid, card, message_id):
 
 
 async def handle_card(repo, message, uid, data, state):
-    match = re.fullmatch(r"c:([01]):(\d{1,18}):([a-z]+):([0-9])", data)
+    match = re.fullmatch(r"c:0:(\d{1,18}):([a-z]+):([0-9])", data)
     if not match:
         return
-    mode = ("long", "daily")[int(match[1])]
-    card = repo.personal_card(uid, int(match[2]), mode)
+    mode = "long"
+    card = repo.personal_card(uid, int(match[1]), mode)
     if not card:
         return
-    cmd, index = match[3], int(match[4])
+    cmd, index = match[2], int(match[3])
     if cmd == "status":
         rows = [[action(card, title, "set", i)] for i, title in enumerate(STATUSES)]
         rows.append([action(card, "Назад", "back")])
@@ -94,7 +94,7 @@ async def handle_card(repo, message, uid, data, state):
             if i != 1 or card.values.get("phone") or card.values.get("handle")
         ]
         return await message.answer(
-            "Что скрыть навсегда в обоих режимах?",
+            "Что скрыть навсегда?",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
     if cmd == "ban" and index < 3:
@@ -156,7 +156,7 @@ async def favorites(repo, message, uid, state, screen, keyboard, status=None, of
     rows.append([("Все", 25, 4)])
     rows.extend([[(label, 25, i)] for i, label in enumerate(STATUSES)])
     await message.answer(
-        f"⭐ Избранное · {MODES[repo.mode(uid)]}\n{len(cards)} из {len(all_cards)} · "
+        f"⭐ Избранное\n{len(cards)} из {len(all_cards)} · "
         + ("все статусы" if status is None else STATUSES[status]),
         reply_markup=keyboard(data, rows),
     )
