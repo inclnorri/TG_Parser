@@ -4,13 +4,14 @@ import structlog
 
 from .normalization.rules import VERSION, normalize
 from .sources.base import Source
+from .storage.catalog import observe
 
 log = structlog.get_logger()
 
 
 def project(store, raw_id, text):
-    fields = normalize(text)
-    if not fields.rental_term.value:
+    fields = normalize(text, store.posted_day(raw_id))
+    if not fields.segment.value or fields.removed.value:
         store.project(raw_id, VERSION, None)
         return
     store.project(raw_id, VERSION, fields.model_dump(mode="json"))
@@ -54,6 +55,16 @@ class Collector:
         feed = self.feeds.get(post.channel_id)
         if feed is None:
             return
+        if post.kind != "delete":
+            photos = []
+            if post.media.get("type") == "MessageMediaPhoto":
+                photos = [{"id": post.media.get("id"), "group": post.media.get("grouped_id")}]
+            observe(
+                self.store.engine,
+                post,
+                getattr(self.source, "tracks_deletion", False) is True,
+                photos,
+            )
         raw_id = self.store.append(feed, post, completed)
         if raw_id is not None and post.kind != "delete":
             project(self.store, raw_id, post.text)

@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import structlog
 
 from ..collector import project
+from ..storage.catalog import enabled_specs, observe
 from .base import Feed, Post
 
 log = structlog.get_logger()
@@ -36,13 +37,21 @@ class Preview(HTMLParser):
             self.depth += 1
             if "tgme_widget_message" in classes and "data-post" in attrs:
                 self.row = dict(
-                    ref=attrs["data-post"], view=attrs.get("data-view", ""), at=None, pieces=[]
+                    ref=attrs["data-post"],
+                    view=attrs.get("data-view", ""),
+                    at=None,
+                    pieces=[],
+                    photos=[],
                 )
                 self.posts.append(self.row)
                 self.row_depth = self.depth
             if self.row and "tgme_widget_message_text" in classes and not self.text_depth:
                 self.text_depth = self.depth
         if self.row:
+            if "tgme_widget_message_photo_wrap" in classes and len(self.row["photos"]) < 3:
+                image = re.search(r"""url\(['"]?(https://[^)'"]+)""", attrs.get("style", ""))
+                if image:
+                    self.row["photos"].append(image[1])
             if tag == "time" and "datetime" in attrs:
                 self.row["at"] = attrs["datetime"]
             if self.text_depth and tag == "br":
@@ -74,7 +83,12 @@ class Preview(HTMLParser):
             if stamp.tzinfo is None:
                 raise ValueError("Дата без часового пояса")
             yield Post(
-                -(10**12 + channel), int(number), "post", stamp, text="".join(row["pieces"]).strip()
+                -(10**12 + channel),
+                int(number),
+                "post",
+                stamp,
+                photos=tuple(row["photos"]),
+                text="".join(row["pieces"]).strip(),
             )
 
 
@@ -113,6 +127,7 @@ async def watch(spec, store, days, pace):
                         and post.text
                         and post.text != "Please open Telegram to view this post"
                     ):
+                        observe(store.engine, post, False, list(post.photos))
                         key = store.append(feed, post)
                         if key is not None:
                             project(store, key, post.text)
@@ -145,7 +160,14 @@ async def watch(spec, store, days, pace):
 async def preview(store, specs, days):
     pace = asyncio.Lock()
     async with asyncio.TaskGroup() as group:
-        for spec in specs:
-            if isinstance(spec.ref, str):
-                group.create_task(watch(spec, store, days, pace))
-        await asyncio.Future()
+        running = {}
+        while True:
+            current = {
+                s.ref: s for s in enabled_specs(store.engine, specs) if isinstance(s.ref, str)
+            }
+            for name in running.keys() - current.keys():
+                running.pop(name).cancel()
+            for name, spec in current.items():
+                if name not in running:
+                    running[name] = group.create_task(watch(spec, store, days, pace))
+            await asyncio.sleep(4)

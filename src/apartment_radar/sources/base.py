@@ -21,6 +21,7 @@ class Post:
     text: str = ""
     media: dict = field(default_factory=dict)
     forwarded: dict = field(default_factory=dict)
+    photos: tuple[str, ...] = ()
 
 
 class Source(Protocol):

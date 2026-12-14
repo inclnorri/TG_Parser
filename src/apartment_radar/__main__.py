@@ -16,11 +16,13 @@ from apartment_radar.errors import SetupError
 
 from .acceptance import audit, measure, sample
 from .collector import Collector, replay
+from .photos import worker
 from .review import review
 from .settings import BotSettings, Settings, channels
 from .sources.base import Feed
 from .sources.preview import preview
 from .sources.telegram import TelegramSource, retry
+from .storage.catalog import enabled_specs
 from .storage.models import channels as channel_table
 from .storage.repository import Store
 
@@ -75,17 +77,39 @@ async def collect(source, collector, specs):
     await retry(source.members)
     active = {}
     while True:
-        for spec in specs:
+        current = enabled_specs(collector.store.engine, specs)
+        for ref in active.keys() - {s.ref for s in current}:
+            collector.feeds.pop(active.pop(ref).id, None)
+        for spec in current:
             feed = active.get(spec.ref)
             first = feed is None
             if first:
-                feed = await retry(lambda spec=spec: source.resolve(spec, collector.store))
+                try:
+                    feed = await retry(lambda spec=spec: source.resolve(spec, collector.store))
+                except (
+                    errors.ChannelPrivateError,
+                    errors.UsernameNotOccupiedError,
+                    errors.UsernameInvalidError,
+                    ValueError,
+                    SetupError,
+                ):
+                    log.warning("Канал недоступен", channel=spec.ref)
+                    continue
                 if feed is None:
                     continue
                 collector.register(feed)
                 active[spec.ref] = feed
             await retry(lambda feed=feed, first=first: collector.reconcile(feed, full=first))
         await asyncio.sleep(60)
+
+
+async def with_photos(operation, settings, store, source=None):
+    task = asyncio.create_task(worker(settings, store, source))
+    try:
+        await operation
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def online(settings, store, args):
@@ -96,7 +120,7 @@ async def online(settings, store, args):
         specs = channels(settings.channels_file)
         collector = Collector(source, store, settings.backfill_days)
         # Восстанавливаем фильтр до connect, чтобы принять накопленные события Telethon.
-        refs = {s.ref for s in specs}
+        refs = {s.ref for s in enabled_specs(store.engine, specs)}
         with store.engine.connect() as conn:
             for row in conn.execute(sa.select(channel_table)):
                 if row.username in refs or row.telegram_id in refs:
@@ -136,7 +160,9 @@ async def online(settings, store, args):
             return
         log.info("Источник подключён", source="MTProto")
         replay(store)
-        task = asyncio.create_task(collect(source, collector, specs))
+        task = asyncio.create_task(
+            with_photos(collect(source, collector, specs), settings, store, source)
+        )
         done, _ = await asyncio.wait(
             [task, source.failure, client.disconnected], return_when=asyncio.FIRST_COMPLETED
         )
@@ -202,7 +228,9 @@ async def collect_auto(settings, store, args):
                     continue
             if fallback is None:
                 log.info("Ожидание авторизации читателя", source="public_preview")
-                fallback = asyncio.create_task(preview(store, specs, settings.backfill_days))
+                fallback = asyncio.create_task(
+                    with_photos(preview(store, specs, settings.backfill_days), settings, store)
+                )
             done, _ = await asyncio.wait([fallback], timeout=30)
             if done:
                 fallback.result()

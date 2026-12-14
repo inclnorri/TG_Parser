@@ -1,8 +1,8 @@
 # Публичный канал — username без @. Для уже доступного приватного — числовой ID -100…
 channels:
-  - {ref: bestflats, topic: без метки}
-  - {ref: lvngrm, topic: без метки}
-  - {ref: arenda_piter_spb1, topic: без метки}
-  - {ref: rentinspb, topic: без метки}
-  - {ref: ugnest_spb, topic: аренда и поиск соседей}
-  - {ref: keystospb, topic: аренда жилья}
+  - {ref: bestflats, segment: mixed, topic: без метки}
+  - {ref: lvngrm, segment: mixed, topic: без метки}
+  - {ref: arenda_piter_spb1, segment: mixed, topic: без метки}
+  - {ref: rentinspb, segment: mixed, topic: без метки}
+  - {ref: ugnest_spb, segment: mixed, topic: аренда и поиск соседей}
+  - {ref: keystospb, segment: mixed, topic: аренда жилья}

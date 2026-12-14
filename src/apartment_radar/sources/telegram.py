@@ -41,6 +41,7 @@ class TelegramSource:
     def __init__(self, settings, collect_updates=True):
         if not settings.api_id or not settings.api_hash:
             raise SetupError("Заполните API_ID и API_HASH в .env")
+        self.tracks_deletion = collect_updates
         self.client = TelegramClient(
             str(settings.reader_dir / "reader"),
             settings.api_id,
@@ -53,11 +54,13 @@ class TelegramSource:
         self.entities = {}
         self.member_ids = set()
         self.next_request = 0.0
+        self.request_lock = asyncio.Lock()
         self.failure = asyncio.get_running_loop().create_future()
 
     async def pace(self):
-        await asyncio.sleep(max(0, self.next_request - time.monotonic()))
-        self.next_request = time.monotonic() + 1
+        async with self.request_lock:
+            await asyncio.sleep(max(0, self.next_request - time.monotonic()))
+            self.next_request = time.monotonic() + 1
 
     def listen(self, receive):
         async def message(event):

@@ -141,3 +141,8 @@ class Store:
                 return (retry - now).total_seconds()
             conn.execute(joins.insert().values(attempted_at=now))
             return 0
+
+    def posted_day(self, key):
+        with self.engine.connect() as conn:
+            dt = conn.scalar(sa.select(raw.c.posted_at).where(raw.c.id == key))
+            return (dt + timedelta(hours=3)).date() if dt else None

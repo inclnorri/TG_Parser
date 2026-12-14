@@ -23,13 +23,13 @@ def fact(value, rule, confidence=0.95):
     return Fact(value=value, confidence=confidence, source=f"regex:{rule}")
 
 
-DWELLING = r"(?:квартир\w*|студи[яиюей]\w*|однушк\w*|двушк\w*|трешк\w*|евро[- ]?(?:двушк\w*|трешк\w*|\d)|[1-9]\s*-?\s*к\b)"
+DWELLING = r"(?:квартир\w*|студи[яиюей]\w*|однушк\w*|двушк\w*|трешк\w*|евро[- ]?(?:двушк\w*|трешк\w*|\d)|\b[1-9]\s*-?\s*к\b)"
 ROOM = r"(?:комнат[ауы]\b|койко[- ]?мест\w*|дол[яю]\b|подселен\w*|место\s+в\s+комнате)"
 LONG = r"\b(?:надолго|долгосро[кч]\w*|(?:долгий|длительный|долгосрочный)\s+срок|длительн\w+\s+(?:аренду|проживание)|на\s+год\b|от\s+(?:одного\s+)?года\b)"
 OFFER = r"\b(?:сда[юеёия]\w*|сдам|сдается|сдадим|аренда|от\s+собственника)\b"
 
 
-def classify(text, result):
+def eligible(text):
     if not re.search(DWELLING, text):
         return
     for wanted in re.finditer(r"\b(?:ищу|ищем|нужна|требуется)\b([^.!?\n]{0,80})", text):
@@ -51,6 +51,12 @@ def classify(text, result):
         r"\b(?:одну\s+из\s+комнат|коттедж\w*|койко-место|комнат[ау]\s+в\s+(?:коммунальн|[1-9]-?к))",
         text,
     ):
+        return
+    return True
+
+
+def classify(text, result):
+    if not eligible(text):
         return
     term_text = re.sub(r"\bне\s+(?:сдается\s+)?посуточно\b", "", text)
     if re.search(

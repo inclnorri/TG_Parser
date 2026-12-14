@@ -17,14 +17,15 @@ from aiogram.exceptions import (
     TelegramServerError,
     TelegramUnauthorizedError,
 )
-from aiogram.methods import SendMessage
-from aiogram.types import BotCommand
+from aiogram.methods import SendDocument, SendMediaGroup, SendMessage, SendPhoto
+from aiogram.types import BotCommand, BotCommandScopeChat
 from aiogram.utils.token import TokenValidationError
 
 from ..errors import SetupError
 from ..settings import channels
+from ..storage.catalog import configure, setting
 from ..storage.repository import Store
-from .interface import COMMANDS, Interface
+from .interface import ADMIN_COMMANDS, COMMANDS, Interface
 from .notifications import notify
 from .repository import Repository
 
@@ -36,12 +37,16 @@ async def resilient(make_request, bot, method):
         try:
             return await make_request(bot, method)
         except TelegramRetryAfter as exc:
-            if isinstance(method, SendMessage) or attempt == 3:
+            # Ответ 429 однозначно отклоняет только текущий запрос, даже после альбома.
+            if attempt == 3:
                 raise
             await asyncio.sleep(exc.retry_after + 0.1)
         except (TelegramNetworkError, TelegramServerError):
             # После тайм-аута sendMessage доставка могла состояться.
-            if isinstance(method, SendMessage) or attempt == 3:
+            if (
+                isinstance(method, (SendMessage, SendDocument, SendPhoto, SendMediaGroup))
+                or attempt == 3
+            ):
                 raise
             await asyncio.sleep(2**attempt)
 
@@ -111,18 +116,32 @@ async def run_bot(settings):
         me = await bot.get_me()
         log.info("бот готов", username=me.username)
         store = Store(settings.data_dir)
-        sources = [
-            spec.ref.lower()
-            for spec in channels(settings.channels_file)
-            if isinstance(spec.ref, str)
-        ]
-        repo = Repository(store.engine, sources)
+        repo = Repository(store.engine, channels(settings.channels_file), settings)
         (settings.data_dir / "bot-start.txt").unlink(missing_ok=True)
         ui = Interface(repo)
         dp.include_router(ui.router())
         await bot.set_my_commands(
             [BotCommand(command=c, description=d) for c, d in COMMANDS.items()]
         )
+        previous = set(setting(store.engine, "admin_menus", []))
+        installed = set()
+        for uid in previous | settings.admins:
+            scope = BotCommandScopeChat(chat_id=uid)
+            try:
+                if uid in settings.admins:
+                    await bot.set_my_commands(
+                        [
+                            BotCommand(command=c, description=d)
+                            for c, d in (COMMANDS | ADMIN_COMMANDS).items()
+                        ],
+                        scope=scope,
+                    )
+                    installed.add(uid)
+                else:
+                    await bot.delete_my_commands(scope=scope)
+            except (TelegramBadRequest, TelegramForbiddenError):
+                log.warning("Не удалось обновить меню администратора")
+        configure(store.engine, "admin_menus", sorted(installed))
         tasks = [asyncio.create_task(poll(bot, dp, repo)), asyncio.create_task(notify(bot, repo))]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

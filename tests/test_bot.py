@@ -237,9 +237,12 @@ def test_search_status_and_pause_buttons(store):
         await chat.click("Готово")
         await chat.click("Искать")
         result = chat.texts()[-1]
-        assert "45 000" in result and "студия" in result and "Уведомления включены" in result
+        assert "45 000" in result and "студия" in result and "Получать новые" in result
+        assert repo.profile(100)[1] is False
+        await chat.click("Да, уведомлять")
+        assert "Уведомления включены" in chat.texts()[-1]
         assert "Новых подходящих квартир пока нет" in result
-        await chat.click("Мой поиск")
+        await chat.update(text="/status")
         await chat.click("Поставить на паузу")
         assert "Уведомления на паузе" in chat.texts()[-1]
         await chat.click("Найти квартиры")

@@ -1,12 +1,13 @@
 import re
 
+from .details import RANGE, extract
 from .models import Listing
-from .rental import address, classify, fact, transport
+from .rental import address, classify, eligible, fact, transport
 
-VERSION = "rules-3"
+VERSION = "rules-4"
 NUMBER = r"(?:\d{1,3}(?:[ ]\d{3})+|\d{1,7})(?:[,.]\d{1,2})?"
 UNIT = r"(?:тыс(?:яч[аи]?)?\.?|т\.?\s*р\.?|[кk](?![а-яa-z])|руб(?:лей|ля)?\.?|р\.(?!\w)|₽)"
-MONEY = re.compile(rf"(?<![\w/+.-])(?P<amount>{NUMBER})\s*(?P<unit>{UNIT})?(?![\w/])")
+MONEY = re.compile(rf"(?<![\w/+.-])(?P<amount>{NUMBER})\s*(?P<unit>{UNIT})?(?!\w|/(?!мес))")
 ANCILLARY = r"(?:залог|депозит|комисси[яию]|кауци[яию]|задаток|коммуналка)"
 DAILY = re.compile(r"посуточн|(?:[в/]\s*|за\s+)(?:сут|день)|₽\s*/\s*д")
 PHONE = re.compile(r"(?<!\d)(?:\+7|8)[ ()-]*\d{3}[ ()-]*\d{3}[ -]*\d{2}[ -]*\d{2}(?!\d)")
@@ -71,12 +72,17 @@ def prices(text, result):
             result.price_from = fact(True, "lower_bound")
 
 
-def normalize(original: str) -> Listing:
+def normalize(original: str, posted=None) -> Listing:
     result = Listing()
     text = original.lower().replace("ё", "е").replace("\u00a0", " ").replace("\u202f", " ")
-    prices(text, result)
+    rent_text = re.sub(r"\bне\s+(?:сдается\s+)?посуточно\b", "", text)
+    prices(
+        re.sub(r"\b(?:ку|жку)\s*[:=—-]?\s*" + NUMBER + r"\s*(?:" + UNIT + r")?", "ку", rent_text),
+        result,
+    )
     euro = re.search(r"\bевро[\s-]*(двушк|трешк|двух|трех|[2-6])", text)
-    room = re.search(r"\b([1-9])\s*(?:-(?:х|хъ)?\s*)?(?:к\b|комн|комнат)", text)
+    layout_text = re.sub(r"(?:ку|комиссия|депозит|залог|цена|\+)\s*[:—-]?\s*\d+\s*к\b", " ", text)
+    room = re.search(r"\b([1-9])\s*(?:-(?:х|хъ)?\s*)?(?:к\b|комн|комнат)", layout_text)
     if euro:
         token = euro[1]
         count = int(token) if token.isdigit() else (2 if token.startswith("дв") else 3)
@@ -85,7 +91,7 @@ def normalize(original: str) -> Listing:
     elif re.search(r"\bстуди[яиюей]", text):
         result.format = fact("студия", "studio")
     else:
-        words = re.search(r"\b(однушк|двушк|трешк|однокомнат|двухкомнат|трехкомнат)", text)
+        words = re.search(r"\b(однушк|двушк|трешк|однокомнат|двухкомнат|трехкомнат)", layout_text)
         if room or words:
             count = int(room[1]) if room else {"од": 1, "дв": 2, "тр": 3}[words[1][:2]]
             result.rooms = fact(count, "rooms")
@@ -99,6 +105,7 @@ def normalize(original: str) -> Listing:
     if square and 5 <= (value := float(square[1].replace(",", "."))) <= 999:
         result.area = fact(value, "area")
     floor_text = text if not triple else text[: triple.start()] + " " + text[triple.end() :]
+    floor_text = re.sub(RANGE, " ", floor_text)
     floor = re.search(r"(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?![\d/])", floor_text)
     if floor and 1 <= int(floor[1]) <= int(floor[2]):
         result.floor = fact(int(floor[1]), "floor")
@@ -116,4 +123,10 @@ def normalize(original: str) -> Listing:
         allowed = re.search(rf"(можно|нельзя)\s+с\s+{noun}\b", text)
         if allowed:
             setattr(result, name, fact(allowed[1] == "можно", name))
+    extract(original, text, result, eligible(text), posted)
+    if result.segment.value != "long" and result.segment.value:
+        result.rental_term = type(result.rental_term)()
+    if result.segment.value == "daily":
+        result.base_price = type(result.base_price)()
+        result.price_from = type(result.price_from)()
     return result
