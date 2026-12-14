@@ -20,11 +20,13 @@ async def distribute(bot, repo):
     progress = False
     for uid, total in repo.summaries():
         try:
-            await bot.send_message(uid, f"Ещё {total} новых, смотри поиск /search.")
+            await bot.send_message(
+                uid, f"Ещё {total} в поиске. Откройте /search, чтобы посмотреть остальные квартиры."
+            )
         except TelegramForbiddenError:
             repo.active(uid, False)
         except (TelegramBadRequest, TelegramNetworkError, TelegramServerError, TelegramRetryAfter):
-            log.warning("Не удалось подтвердить отправку счётчика")
+            log.warning("Не удалось отправить число оставшихся объявлений")
     words = repo.words()
     for sub in repo.subscribers():
         for event in repo.events(sub.notify_cursor):

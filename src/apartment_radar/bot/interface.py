@@ -25,18 +25,19 @@ from .criteria import STEPS, registry
 COMMANDS = {
     "start": "Настроить поиск",
     "favorites": "Избранное",
-    "export": "Выгрузить избранное",
+    "export": "Скачать избранное в CSV",
     "status": "Мой поиск и уведомления",
     "search": "Найти квартиры",
-    "settings": "Изменить один параметр",
+    "settings": "Изменить условия поиска",
     "pause": "Приостановить уведомления",
     "resume": "Возобновить уведомления",
-    "reset": "Сбросить критерии",
+    "reset": "Сбросить условия поиска",
     "help": "Список команд",
 }
 ADMIN_COMMANDS = {"channels": "Каналы и стоп-слова"}
-HELP = "Ищу квартиры для длительной аренды.\n\n" + "\n".join(
-    f"/{name} — {label}" for name, label in COMMANDS.items()
+HELP = (
+    "Здесь можно найти квартиру на долгий срок в Петербурге и подписаться на новые объявления.\n\n"
+    + "\n".join(f"/{name} — {label}" for name, label in COMMANDS.items())
 )
 
 
@@ -105,7 +106,7 @@ class Interface:
             if data.get("scene") in {"ask", "settings", "confirm"}:
                 await message.answer(
                     self.profile_text(*self.repo.profile(uid))
-                    + "\n\nВы редактируете критерии. Изменения вступят в силу после подтверждения."
+                    + "\n\nИзменения сохранятся после подтверждения."
                 )
             else:
                 await self.status(message, state, uid)
@@ -123,7 +124,9 @@ class Interface:
         elif cmd == "/reset":
             self.repo.save(uid, None)
             await state.clear()
-            await message.answer("Критерии сброшены. Начать заново — /start.")
+            await message.answer(
+                "Настройки поиска сброшены, уведомления выключены. Чтобы начать заново, отправьте /start."
+            )
         elif cmd in {"/search", "/settings"}:
             saved = self.repo.criteria(uid)
             if saved is None:
@@ -151,7 +154,9 @@ class Interface:
                     return
                 await self.advance(message, state, data, value)
             else:
-                await message.answer("Используйте кнопки под вопросом или команду /help.")
+                await message.answer(
+                    "Выберите ответ под последним вопросом. Список команд откроется по /help."
+                )
 
     async def begin(self, message, state, uid):
         await state.set_data(
@@ -163,9 +168,9 @@ class Interface:
         await self.ask(message, state, 0)
 
     def profile_text(self, saved, enabled):
-        lines = ["<b>Мой поиск</b> · Длительная аренда"]
+        lines = ["<b>Мой поиск</b>"]
         if saved is None:
-            lines.append("Сначала выберите критерии. Уведомления выключены.")
+            lines.append("Поиск пока не настроен. Уведомления выключены.")
         else:
             for step in registry(self.steps):
                 if saved.get(step.name) is None and step.name not in (
@@ -174,21 +179,17 @@ class Interface:
                 ):
                     continue
                 value = saved.get(step.name)
-                label = (
-                    "Цена в месяц без КУ"
-                    if step.name == "max_price" and saved.get("budget") != "Всё включено"
-                    else step.label
-                )
+                label = "Цена в месяц" if step.name == "max_price" else step.label
                 lines.append(
                     escape(label)
                     + " — "
                     + (escape(step.describe(value)[:420]) if value is not None else "не важно")
                 )
             if not saved.get("budget"):
-                lines.append("Бюджет · только база")
+                lines.append("Бюджет без коммунальных платежей")
             if not saved.get("sort"):
-                lines.append("Сортировка · сначала новые")
-            lines.append("🔔 Уведомления включены" if enabled else "🔕 Уведомления на паузе")
+                lines.append("Сначала свежие объявления")
+            lines.append("Уведомления включены" if enabled else "Уведомления на паузе")
         return "\n".join(lines)
 
     async def status(self, message, state, uid):
@@ -216,7 +217,12 @@ class Interface:
             ]
         data = await screen(state, "ask", index=index, options=options, offset=0)
         await message.answer(
-            step.prompt + (" Ничего не найдено." if step.searchable and not options else ""),
+            step.prompt
+            + (
+                " По этому названию ничего не нашлось. Попробуйте ввести пару букв."
+                if step.searchable and not options
+                else ""
+            ),
             reply_markup=self.answers(data),
         )
 
@@ -250,12 +256,16 @@ class Interface:
         if data.get("single") or data["index"] + 1 == len(self.steps):
             data = await screen(state, "confirm")
             parts = [
-                s.describe(draft[s.name]) for s in self.steps_for() if draft.get(s.name) is not None
+                f"{s.label} — {s.describe(draft[s.name])}"
+                for s in self.steps_for()
+                if draft.get(s.name) is not None
             ]
-            summary = "Ищу " + escape((", ".join(parts) or "любая цена и формат")[:900])
+            summary = "<b>Условия поиска</b>\n" + escape(
+                ("\n".join(parts) or "Любая цена и планировка")[:900]
+            )
             await message.answer(
                 summary
-                + "\n«Искать» сохранит параметры. Дополнительные фильтры доступны через «Изменить».",
+                + "\n\nНажмите «Искать», чтобы сохранить условия, или «Изменить», чтобы добавить фильтры.",
                 reply_markup=keyboard(data, [[("Искать", 3, 0), ("Изменить", 4, 0)]]),
             )
         else:
@@ -264,7 +274,7 @@ class Interface:
     async def settings(self, message, state):
         data = await screen(state, "settings", single=True)
         rows = [[(s.label, 5, i)] for i, s in enumerate(self.steps_for())]
-        await message.answer("Какой параметр изменить?", reply_markup=keyboard(data, rows))
+        await message.answer("Что хотите изменить в поиске?", reply_markup=keyboard(data, rows))
 
     async def callback(self, query: CallbackQuery, state: FSMContext):
         try:
@@ -404,17 +414,17 @@ class Interface:
         rows.append([("Изменить критерии", 4, 0), ("Мой поиск", 9, 0)])
         title = {
             "matches": "Подходящие квартиры",
-            "unknown": "Нужна проверка",
-            "unclassified": "Срок не определён",
+            "unknown": "Есть что уточнить у автора",
+            "unclassified": "Срок аренды не указан",
         }[mode]
         footer = (
             f"{title} · показано {sent}"
             if sent
-            else "Новых подходящих квартир пока нет. Попробуйте ослабить фильтры."
+            else "Новых подходящих квартир пока нет. Попробуйте изменить цену или район в /settings."
         )
         saved, enabled = self.repo.profile(uid)
         if ask_push:
-            footer += "\nПолучать новые совпадения?"
+            footer += "\nПолучать новые объявления по этим условиям?"
             rows.insert(0, [("Да, уведомлять", 11, 0), ("Нет, без уведомлений", 10, 0)])
         await message.answer(
             self.profile_text(saved, enabled) + "\n\n" + footer,

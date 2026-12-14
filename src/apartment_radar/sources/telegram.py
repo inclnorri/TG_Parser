@@ -103,7 +103,7 @@ class TelegramSource:
         await self.pace()
         entity = await self.client.get_entity(spec.ref)
         if not isinstance(entity, types.Channel) or not entity.broadcast:
-            raise SetupError("Источник фазы 1 должен быть каналом")
+            raise SetupError("Укажите Telegram-канал. Группы и личные чаты не поддерживаются.")
         peer_id = utils.get_peer_id(entity)
         if entity.left:
             if not join:

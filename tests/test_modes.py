@@ -373,7 +373,7 @@ def test_contact_map_limits_and_duplicate_click(env):
     add(store, 1, LONG + " ул. Мира, 10. +7 (999) 000-00-01")
     card = next(r.cards(100))
     buttons = {b.text: b for row in controls(card).inline_keyboard for b in row}
-    assert buttons["Позвонить · копировать №"].copy_text.text == "+79990000001"
+    assert buttons["Скопировать номер"].copy_text.text == "+79990000001"
     assert buttons["На карте"].url.startswith("https://yandex.ru/maps/?text=")
     card.text = "<>&" * 500
     card.personal["note"] = ">" * 240

@@ -1,4 +1,4 @@
-"""Действия по стабильной ссылке на карточку, включая старые сообщения."""
+"""Кнопки карточек, избранное и управление каналами."""
 
 import csv
 import io
@@ -53,7 +53,7 @@ async def export(repo, message, uid):
         return await message.answer("Избранное пока пусто.")
     if not repo.allow_export(uid):
         return await message.answer(
-            f"Между выгрузками нужно подождать {repo.settings.export_seconds} сек."
+            f"Файл можно скачать раз в {repo.settings.export_seconds} сек. Попробуйте чуть позже."
         )
     await message.answer_document(BufferedInputFile(csv_file(rows), filename="favorites.csv"))
 
@@ -67,7 +67,7 @@ async def redraw(repo, message, uid, card, message_id):
         )
     except TelegramBadRequest as exc:
         if "message is not modified" not in exc.message.lower():
-            await message.answer("Изменения сохранены. Обновить старую карточку не удалось.")
+            await message.answer("Изменения сохранились, но карточка в чате осталась прежней.")
 
 
 async def handle_card(repo, message, uid, data, state):
@@ -94,12 +94,18 @@ async def handle_card(repo, message, uid, data, state):
             if i != 1 or card.values.get("phone") or card.values.get("handle")
         ]
         return await message.answer(
-            "Что скрыть навсегда?",
+            "Что скрыть? Отменить это действие нельзя.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
     if cmd == "ban" and index < 3:
         repo.hide(uid, card, ("post", "contact", "channel")[index])
-        return await message.answer("Скрыто. Новые совпадения с этим ограничением не придут.")
+        return await message.answer(
+            (
+                "Больше не покажу это объявление.",
+                "Больше не покажу объявления с этим контактом.",
+                "Больше не покажу объявления из этого канала.",
+            )[index]
+        )
     if cmd == "note":
         old = await state.get_data()
         await state.set_data(
@@ -113,7 +119,8 @@ async def handle_card(repo, message, uid, data, state):
         )
         previous = escape(card.personal.get("note", ""))
         return await message.answer(
-            f"{previous}\nВведите заметку до 240 символов. Отправьте минус для удаления."
+            (f"Сейчас в заметке\n{previous}\n\n" if previous else "")
+            + "Напишите заметку до 240 символов. Чтобы удалить её, отправьте знак «-»."
         )
     if cmd == "fav" and index < 2:
         repo.change(uid, card, favorite=bool(index))
@@ -129,7 +136,7 @@ async def handle_card(repo, message, uid, data, state):
 
 async def note(repo, message, uid, data, text, state):
     if not text or len(text) > 240:
-        return await message.answer("Нужно от 1 до 240 символов.")
+        return await message.answer("В заметке должно быть от 1 до 240 символов.")
     card = repo.personal_card(uid, data["listing"], data["mode"])
     await state.set_data(data["previous"])
     if card:
@@ -156,7 +163,7 @@ async def favorites(repo, message, uid, state, screen, keyboard, status=None, of
     rows.append([("Все", 25, 4)])
     rows.extend([[(label, 25, i)] for i, label in enumerate(STATUSES)])
     await message.answer(
-        f"⭐ Избранное\n{len(cards)} из {len(all_cards)} · "
+        f"<b>Избранное</b>\n{len(cards)} из {len(all_cards)} · "
         + ("все статусы" if status is None else STATUSES[status]),
         reply_markup=keyboard(data, rows),
     )
@@ -169,7 +176,9 @@ async def channels_menu(repo, message, uid, state, screen, keyboard, offset=0):
     names = sorted(name for name in catalog if not name.startswith("-"))
     stats = repo.statistics(uid)
     data = await screen(state, "admin", names=names, offset=offset)
-    lines = ["<b>Каналы</b> · собрано / прошли ваши фильтры / не распознано · последний пост (МСК)"]
+    lines = [
+        "<b>Каналы</b>\nВсего постов / подходят вам / не удалось разобрать. Время последнего поста указано по Москве."
+    ]
     rows = []
     for i in range(offset, min(offset + 6, len(names))):
         name = names[i]
@@ -194,7 +203,10 @@ async def edit_feed(repo, message, state, screen, keyboard, name):
     rows = [[(label, 35, i)] for i, label in enumerate(SEGMENTS.values())]
     if current:
         rows.append([("Отключить" if current[1] else "Включить", 36, int(not current[1]))])
-    await message.answer(f"@{name} · выберите сегмент канала", reply_markup=keyboard(data, rows))
+    await message.answer(
+        f"@{name}\nВ канале только долгосрочная аренда или есть и другие объявления?",
+        reply_markup=keyboard(data, rows),
+    )
 
 
 async def admin_callback(repo, message, uid, state, screen, keyboard, data, action, index):
@@ -212,7 +224,7 @@ async def admin_callback(repo, message, uid, state, screen, keyboard, data, acti
             await screen(state, "words")
             return await message.answer(
                 escape(", ".join(repo.words()))
-                + "\nВведите новый список через запятую. Минус очистит список, «сброс» вернёт исходный."
+                + "\nПеречислите слова через запятую. Список действует для всех. Отправьте «-», чтобы очистить его, или «сброс», чтобы вернуть исходный список."
             )
     if data["scene"] != "feed":
         return

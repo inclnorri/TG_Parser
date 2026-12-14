@@ -39,46 +39,69 @@ def render(card):
     rent = (
         (f"{price:,}".replace(",", " ") + " " + unit)
         if isinstance(price, (int, float))
-        else ("срок не указан" if unknown else f"цена не указана · {unit}")
+        else ("срок аренды не указан" if unknown else "месячная плата не указана")
     )
     if values.get("price_from") and price is not None:
         rent = "от " + rent
     layout = values.get("format") or (
-        f"{room_group(values)} комн." if room_group(values) else "комнаты не указаны"
+        f"{room_group(values)} комн." if room_group(values) else "число комнат не указано"
     )
-    floor = label("floor")
-    if values.get("floors") is not None:
-        floor += "/" + label("floors")
-    area = label("area") + (" м²" if values.get("area") is not None else "")
-    lines = [f"<b>{rent} · {escape(str(layout)[:40])}</b>", f"Площадь {area} · Этаж {floor}"]
+    floor = "этаж не указан"
+    if values.get("floor") is not None:
+        floor = f"{label('floor')}-й этаж"
+        if values.get("floors") is not None:
+            floor += " из " + label("floors")
+    area = label("area") + " м²" if values.get("area") is not None else "Площадь не указана"
+    lines = [f"<b>{rent} · {escape(str(layout)[:40])}</b>", f"{area}, {floor}"]
     if values.get("metro"):
         walking = values.get("walk_claimed")
         low = values.get("walk_claimed_min")
         duration = f"{low}–{walking}" if low else str(walking)
         walk = (
-            f"{escape(duration[:30])} мин пешком по объявлению"
+            f"{escape(duration[:30])} мин пешком по словам автора"
             if walking
             else "время пешком не указано"
         )
         if values.get("walk_manual"):
-            walk += f" · {label('walk_manual')} мин (вручную)"
-        lines.append(f"Метро {label('metro')} · {walk}")
+            walk += f" · своя оценка {label('walk_manual')} мин"
+        lines.append(f"Метро «{label('metro')}», {walk}")
     if values.get("district"):
-        lines.append("Район " + label("district"))
+        lines.append(label("district"))
     if not values.get("metro") and not values.get("district"):
-        lines.append("Метро / район — не указано")
+        lines.append("Метро и район не указаны")
     if values.get("address_raw") or values.get("complex"):
         lines.append(short(values.get("address_raw") or values["complex"], 100))
-    lines += [
-        "КУ · " + label("utilities"),
-        "Залог · "
-        + label("deposit")
-        + (" ₽" if values.get("deposit") is not None else "")
-        + " · комиссия "
-        + label("commission"),
-    ]
+    if values.get("utilities") is not None:
+        utilities = label("utilities")
+        if values.get("utilities_cost") is None and utilities in (
+            "КУ отдельно",
+            "счётчики отдельно",
+        ):
+            utilities += ", сумму нужно уточнить"
+        lines.append(utilities)
+    else:
+        lines.append("Коммунальные платежи не указаны")
+    deposit = values.get("deposit")
+    if deposit is None:
+        lines.append("Залог не указан")
+    elif deposit == 0:
+        lines.append("Без залога")
+    else:
+        amount = f"{deposit:,}".replace(",", " ") if isinstance(deposit, int) else label("deposit")
+        lines.append(f"Залог {amount} ₽")
+    commission = values.get("commission")
+    if commission is None:
+        lines.append("Комиссия не указана")
+    elif str(commission) == "0":
+        lines.append("Без комиссии")
+    else:
+        lines.append("Комиссия " + label("commission"))
     if values.get("contact_type"):
-        lines.append(label("contact_type"))
+        lines.append(
+            "Автор называет себя собственником"
+            if values["contact_type"] == "заявлен собственник"
+            else label("contact_type").capitalize()
+        )
     if values.get("split") is True:
         lines.append("Залог можно разбить")
     if values.get("phone"):
@@ -86,24 +109,19 @@ def render(card):
     if values.get("last_floor"):
         lines.append("Последний этаж")
     if (values.get("floor") or 0) >= 5 and values.get("lift") is None:
-        lines.append("Лифт — не указано")
-    if "+КУ неизвестно" in card.gaps or (
-        values.get("utilities_cost") is None
-        and values.get("utilities") in ("КУ отдельно", "счётчики отдельно")
-    ):
-        lines.append("+КУ неизвестно")
-    gaps = [x for x in card.gaps if x != "+КУ неизвестно"]
+        lines.append("Про лифт в объявлении не сказано")
+    gaps = [x for x in card.gaps if x not in {"+КУ неизвестно", "цена", "комнаты"}]
     if gaps:
-        lines.append("Не указано · " + short(", ".join(gaps), 240))
+        lines.append("Стоит уточнить у автора\n" + short(", ".join(gaps), 240))
     if card.cheap:
         lines.append("⚠️ Подозрительно дёшево")
     if card.removed:
         lines.insert(0, "<b>Снято</b>")
     elif card.stale:
         lines.append("Давно не подтверждено")
-    lines.append("Статус · " + STATUSES[card.personal.get("status", 0)])
+    lines.append("Статус — " + STATUSES[card.personal.get("status", 0)])
     if card.personal.get("note"):
-        lines.append("Заметка · " + short(card.personal["note"], 240))
+        lines.append("Заметка — " + short(card.personal["note"], 240))
     text = " ".join(card.text.split())
     if text:
         lines.extend(["", escape(text[:300]) + ("…" if len(text) > 300 else "")])
@@ -145,7 +163,7 @@ def controls(card):
     if v.get("phone"):
         contact.append(
             InlineKeyboardButton(
-                text="Позвонить · копировать №", copy_text=CopyTextButton(text=v["phone"])
+                text="Скопировать номер", copy_text=CopyTextButton(text=v["phone"])
             )
         )
     if not contact:

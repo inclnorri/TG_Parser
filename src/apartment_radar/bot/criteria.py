@@ -68,14 +68,14 @@ class Step:
 
 
 def describe_rooms(values):
-    return ", ".join("студия" if v == "студия" else f"{v} комн." for v in values)
+    return " или ".join(values)
 
 
 STEPS = (
     Step(
         "max_price",
         "Цена",
-        "Максимальная цена в месяц? По умолчанию учитываю только аренду.",
+        "Сколько готовы платить в месяц? Напишите сумму, например 45 000 или 45к.",
         "number",
         parse_price,
         price_filter,
@@ -84,7 +84,7 @@ STEPS = (
     Step(
         "rooms",
         "Комнаты",
-        "Какие варианты рассматриваете?",
+        "Сколько комнат вам нужно? Можно выбрать несколько вариантов.",
         "multi",
         parse_choices,
         rooms_filter,
@@ -160,7 +160,7 @@ def multi(name, label, options):
     return Step(
         name,
         label,
-        label + ". Выберите обязательные условия.",
+        label + "\nОтметьте, без чего квартира вам не подойдёт.",
         "multi",
         parse_choices,
         flags,
@@ -186,7 +186,7 @@ COMMON = (
     Step(
         "location",
         "Метро / район",
-        "Выберите станции или районы. Для поиска отправьте часть названия, * покажет всё.",
+        "Какие станции или районы вам подходят?\nНапишите часть названия, например «лесн», и отметьте нужные варианты. Чтобы вернуться к полному списку, отправьте *.",
         "multi",
         parse_choices,
         locations,
@@ -198,19 +198,19 @@ COMMON = (
     multi("fee", "Комиссия / собственник", FEE),
     Step(
         "max_deposit",
-        "Максимум залога",
-        "Какой залог допустим в рублях?",
+        "Залог",
+        "Сколько готовы оставить в залог? Укажите сумму в рублях.",
         "number",
         money,
         limit("deposit"),
-        lambda n: f"залог до {n} ₽",
+        lambda n: f"до {n:,} ₽".replace(",", " "),
     ),
     multi("deposit_rules", "Условия залога", DEPOSIT),
     multi("family", "Животные / дети", FAMILY),
     multi("equipment", "Мебель и техника", tuple(EQUIPMENT)),
     select("sort", "Сортировка", SORTS),
 )
-BUDGET = select("budget", "Что считать бюджетом", ("Только база", "Всё включено"))
+BUDGET = select("budget", "Бюджет", ("Только база", "Всё включено"))
 
 
 def registry(steps=STEPS):
