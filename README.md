@@ -99,16 +99,3 @@ docker compose logs --tail 30 bot collector
 При ошибке `409 Conflict` проверьте, не запущена ли ещё одна копия бота с тем же токеном. Если бот уже работает в Docker, запускать `Бот.cmd` не нужно.
 
 База SQLite лежит в томе `radar-data`. Обычная остановка контейнеров её сохраняет. Чтобы вручную поправить цену, число комнат или время до метро, откройте `Поиск.cmd` или выполните `docker compose exec collector python -m apartment_radar review`.
-
-## Разработка
-
-Тесты запускаются из корня проекта. Понадобится виртуальное окружение с Python 3.12 или новее.
-
-```powershell
-python -m pip install -c constraints.txt -e ".[test]"
-python -m pytest -q
-ruff check .
-ruff format --check .
-```
-
-В [правилах поиска](ASSUMPTIONS.md) собраны примеры разбора объявлений. Подробности о сборщике, хранении и рассылке есть в [описании проекта](DECISIONS.md). Лимиты и интервалы можно посмотреть в [.env.example](.env.example).
